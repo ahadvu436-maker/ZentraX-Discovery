@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import csv
+import io
 import os
 import sqlite3
 import uuid
@@ -11,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
@@ -273,6 +275,19 @@ def get_report(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends
     deps = get_dependencies(scan_id, tenant_id)
     findings = get_findings(scan_id, tenant_id)
     return {"product": "ZentraX Discovery", "report_version": "0.1", "generated_at": now(), "scan": scan, "summary": {"asset_count": len(assets), "dependency_count": len(deps), "finding_count": len(findings), "severity_counts": {s: sum(1 for f in findings if f["severity"] == s) for s in ("critical", "high", "medium", "low")}}, "assets": assets, "dependencies": deps, "findings": findings, "limitations": ["Demo provider uses synthetic data.", "Findings require human validation.", "No restore test or remediation is performed."]}
+
+@app.get("/api/v1/scans/{scan_id}/report.csv")
+def export_report_csv(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> Response:
+    report = get_report(scan_id, tenant_id)
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["record_type", "id", "name_or_title", "type_or_severity", "provider", "region", "evidence_or_description"])
+    for asset in report["assets"]:
+        writer.writerow(["asset", asset["id"], asset["name"], asset["type"], asset["provider"], asset["region"] or "", json.dumps(asset["metadata"], sort_keys=True)])
+    for finding in report["findings"]:
+        writer.writerow(["finding", finding["id"], finding["title"], finding["severity"], "", "", json.dumps(finding["evidence"], sort_keys=True)])
+    return Response(content=buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.csv"'})
+
 
 @app.get("/api/v1/audit")
 def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.AUDIT_READ))) -> list[dict]:
