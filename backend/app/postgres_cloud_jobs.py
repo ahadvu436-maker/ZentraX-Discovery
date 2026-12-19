@@ -6,6 +6,8 @@ import os
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
+from backend.app.postgres_audit_chain import append_audit_event
+
 
 class PostgresCloudJobStoreError(RuntimeError):
     """Raised when durable job storage is unavailable."""
@@ -59,6 +61,13 @@ class PostgresCloudJobRepository:
                     (job_id, tenant_id, scan_id, grant_id, provider,
                      json.dumps(scope, sort_keys=True), max_attempts),
                 )
+                append_audit_event(
+                    cur, tenant_id=tenant_id, action="cloud_discovery.job_queued",
+                    resource_type="cloud_discovery_job", resource_id=job_id,
+                    authorization_reference=authorization_reference,
+                    event_data={"scan_id": scan_id, "provider": provider,
+                                "scope": scope, "max_attempts": max_attempts},
+                )
         return {"job_id": job_id, "scan_id": scan_id, "status": "queued"}
 
     def claim_next(self, *, tenant_id: str, worker_id: str) -> dict[str, Any] | None:
@@ -75,9 +84,18 @@ class PostgresCloudJobRepository:
                         last_error='worker_lease_expired', updated_at=now(),
                         completed_at=CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END
                     WHERE tenant_id=%s AND status='running'
-                      AND locked_at < now() - interval '10 minutes'""",
+                      AND locked_at < now() - interval '10 minutes'
+                    RETURNING id, scan_id, status, grant_id""",
                     (tenant_id,),
                 )
+                expired_jobs = cur.fetchall()
+                for expired_id, expired_scan, expired_status, expired_grant in expired_jobs:
+                    append_audit_event(
+                        cur, tenant_id=tenant_id, action="cloud_discovery.worker_lease_expired",
+                        resource_type="cloud_discovery_job", resource_id=str(expired_id),
+                        authorization_reference=expired_grant,
+                        event_data={"scan_id": str(expired_scan), "new_status": expired_status},
+                    )
                 cur.execute(
                     """UPDATE scans s SET
                         status=CASE WHEN j.status='failed' THEN 'failed' ELSE 'queued' END,
@@ -110,6 +128,13 @@ class PostgresCloudJobRepository:
                     "UPDATE scans SET status='running', started_at=COALESCE(started_at, now()) "
                     "WHERE tenant_id=%s AND id=%s AND status IN ('queued','running')",
                     (tenant_id, row[1]),
+                )
+                append_audit_event(
+                    cur, tenant_id=tenant_id, action="cloud_discovery.job_started",
+                    resource_type="cloud_discovery_job", resource_id=str(row[0]),
+                    authorization_reference=str(row[2]),
+                    event_data={"scan_id": str(row[1]), "worker_id": worker_id,
+                                "attempt": row[5] + 1},
                 )
         scope = row[4] if isinstance(row[4], dict) else json.loads(row[4])
         return {"job_id": str(row[0]), "scan_id": str(row[1]), "grant_id": row[2],
@@ -168,6 +193,12 @@ class PostgresCloudJobRepository:
                     "WHERE tenant_id=%s AND id=%s AND status='running'",
                     (status, tenant_id, str(UUID(scan_id))),
                 )
+                append_audit_event(
+                    cur, tenant_id=tenant_id, action="cloud_discovery.job_"+status,
+                    resource_type="cloud_discovery_job", resource_id=str(UUID(job_id)),
+                    authorization_reference=None,
+                    event_data={"scan_id": str(UUID(scan_id)), "worker_id": worker_id},
+                )
 
     def fail(self, *, tenant_id: str, job_id: str, scan_id: str,
              error_code: str, retry: bool, worker_id: str) -> None:
@@ -188,8 +219,15 @@ class PostgresCloudJobRepository:
                 if cur.rowcount != 1:
                     raise PostgresCloudJobStoreError("Job state changed before failure update.")
                 cur.execute(
-                    "UPDATE scans SET status=%s, completed_at=%s "
+                    "UPDATE scans SET status=%s, completed_at=CASE WHEN %s THEN NULL ELSE now() END "
                     "WHERE tenant_id=%s AND id=%s AND status='running'",
-                    ("queued" if retry else "failed", None if retry else __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
-                     tenant_id, str(UUID(scan_id))),
+                    ("queued" if retry else "failed", retry, tenant_id, str(UUID(scan_id))),
+                )
+                append_audit_event(
+                    cur, tenant_id=tenant_id,
+                    action="cloud_discovery.job_retry_scheduled" if retry else "cloud_discovery.job_failed",
+                    resource_type="cloud_discovery_job", resource_id=str(UUID(job_id)),
+                    authorization_reference=None,
+                    event_data={"scan_id": str(UUID(scan_id)), "worker_id": worker_id,
+                                "error_code": safe_error, "retry": retry},
                 )
