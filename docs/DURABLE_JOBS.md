@@ -16,11 +16,11 @@ A trusted worker must authenticate its service identity, dispatch only an allow-
 
 `backend.app.jobs.postgres_queue` and migration `005_distributed_jobs.sql` add a PostgreSQL-backed queue table with forced tenant RLS, transaction-scoped tenant context, `FOR UPDATE SKIP LOCKED` claims, worker leases, bounded attempts, retry delay, heartbeat, finish and cancellation. Workers claim jobs for an explicit tenant; they must authenticate their service identity and revalidate customer approval and exact scope before any provider call. The PostgreSQL RLS integration suite now exercises queue isolation and lease ownership using the restricted CI runtime role.
 
-The SQLite adapter remains for local/demo development. The PostgreSQL adapter is a persistence/lease foundation, not a complete production worker service: API enqueue wiring, authenticated worker process, schedule persistence/materialization, dead-letter operations, metrics, operational alerts, multi-worker load/failover testing and live deployment configuration remain open. Do not connect customer accounts through the SQLite adapter or treat this increment as production-ready.
+The SQLite adapter remains for local/demo development. The PostgreSQL adapter now has an asynchronous cloud-scan API and a separate allow-listed worker process. Recurring schedule persistence/materialization on PostgreSQL, dead-letter operations, metrics, operational alerts, multi-worker load/failover testing and live deployment configuration remain open. The worker's service identity is currently established by its restricted database role and explicit tenant allow-list; a separate workload-identity integration remains to be completed. Do not connect customer accounts through the SQLite adapter or treat this increment as production-ready.
 
 ## Integration
 
-The scan API should enqueue an authorized scan request and return a job ID. A trusted worker should call the existing read-only orchestration service, persist findings/evidence and update dashboard status. Every recurring occurrence must revalidate customer authorization and scope.
+The asynchronous cloud-scan API enqueues requests and returns a job ID. The worker calls the existing read-only orchestration service, persists findings/evidence and exposes status through the tenant-scoped job endpoint. Every execution revalidates customer authorization and scope.
 
 
 ## Asynchronous cloud scan execution
