@@ -95,6 +95,7 @@ rate_limiter = build_rate_limiter()
 
 from backend.app.auth.authorization_admin import router as authorization_admin_router
 from backend.app.auth.browser_oidc import router as browser_oidc_router
+from backend.app.auth.request_identity import get_request_identity
 
 app = FastAPI(
     title="ZentraX Discovery API",
@@ -128,7 +129,7 @@ async def enforce_rate_limit(request: Request, call_next):
 
 
 def require_permission(permission: Permission):
-    def dependency(identity: dict[str, str] = Depends(__import__("backend.app.auth.request_identity", fromlist=["get_request_identity"]).get_request_identity)) -> None:
+    def dependency(identity: dict[str, str] = Depends(get_request_identity)) -> None:
         try:
             authorize(identity["role"], permission)
         except AuthorizationError:
