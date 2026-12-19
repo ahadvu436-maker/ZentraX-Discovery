@@ -102,6 +102,10 @@ class AwsDiscoveryCollector:
                         errors: list[dict[str, str]]) -> None:
         collectors = (
             ("ec2", self._collect_ec2),
+            ("ec2_vpcs", self._collect_vpcs),
+            ("ec2_subnets", self._collect_subnets),
+            ("ec2_security_groups", self._collect_security_groups),
+            ("ec2_volumes", self._collect_volumes),
             ("rds", self._collect_rds),
         )
         for service, collector in collectors:
@@ -132,6 +136,82 @@ class AwsDiscoveryCollector:
                         },
                         "evidence_source": "ec2.describe_instances",
                     })
+
+    def _collect_vpcs(self, region: str, assets: list[dict[str, Any]]) -> None:
+        client = self.session.client("ec2", region_name=region)
+        for page in client.get_paginator("describe_vpcs").paginate():
+            for vpc in page.get("Vpcs", []):
+                vpc_id = vpc.get("VpcId", "")
+                assets.append({
+                    "provider": "aws", "asset_type": "virtual_network",
+                    "resource_id": vpc_id, "name": vpc_id, "region": region,
+                    "observed": {
+                        "cidr_block": vpc.get("CidrBlock"),
+                        "state": vpc.get("State"),
+                        "is_default": vpc.get("IsDefault"),
+                        "tags": {t.get("Key"): t.get("Value") for t in vpc.get("Tags", [])},
+                    },
+                    "evidence_source": "ec2.describe_vpcs",
+                })
+
+    def _collect_subnets(self, region: str, assets: list[dict[str, Any]]) -> None:
+        client = self.session.client("ec2", region_name=region)
+        for page in client.get_paginator("describe_subnets").paginate():
+            for subnet in page.get("Subnets", []):
+                subnet_id = subnet.get("SubnetId", "")
+                assets.append({
+                    "provider": "aws", "asset_type": "network_subnet",
+                    "resource_id": subnet_id, "name": subnet_id, "region": region,
+                    "observed": {
+                        "vpc_id": subnet.get("VpcId"),
+                        "cidr_block": subnet.get("CidrBlock"),
+                        "availability_zone": subnet.get("AvailabilityZone"),
+                        "available_ip_address_count": subnet.get("AvailableIpAddressCount"),
+                        "map_public_ip_on_launch": subnet.get("MapPublicIpOnLaunch"),
+                        "state": subnet.get("State"),
+                    },
+                    "evidence_source": "ec2.describe_subnets",
+                })
+
+    def _collect_security_groups(self, region: str, assets: list[dict[str, Any]]) -> None:
+        client = self.session.client("ec2", region_name=region)
+        for page in client.get_paginator("describe_security_groups").paginate():
+            for group in page.get("SecurityGroups", []):
+                group_id = group.get("GroupId", "")
+                assets.append({
+                    "provider": "aws", "asset_type": "network_security_group",
+                    "resource_id": group_id, "name": group.get("GroupName", group_id),
+                    "region": region,
+                    "observed": {
+                        "vpc_id": group.get("VpcId"),
+                        "description": group.get("Description"),
+                        "ip_permissions": group.get("IpPermissions", []),
+                        "ip_permissions_egress": group.get("IpPermissionsEgress", []),
+                    },
+                    "evidence_source": "ec2.describe_security_groups",
+                })
+
+    def _collect_volumes(self, region: str, assets: list[dict[str, Any]]) -> None:
+        client = self.session.client("ec2", region_name=region)
+        for page in client.get_paginator("describe_volumes").paginate():
+            for volume in page.get("Volumes", []):
+                volume_id = volume.get("VolumeId", "")
+                assets.append({
+                    "provider": "aws", "asset_type": "block_storage_volume",
+                    "resource_id": volume_id, "name": volume_id, "region": region,
+                    "observed": {
+                        "state": volume.get("State"),
+                        "size_gib": volume.get("Size"),
+                        "volume_type": volume.get("VolumeType"),
+                        "encrypted": volume.get("Encrypted"),
+                        "kms_key_id": volume.get("KmsKeyId"),
+                        "availability_zone": volume.get("AvailabilityZone"),
+                        "attached_instance_ids": [
+                            item.get("InstanceId") for item in volume.get("Attachments", [])
+                        ],
+                    },
+                    "evidence_source": "ec2.describe_volumes",
+                })
 
     def _collect_rds(self, region: str, assets: list[dict[str, Any]]) -> None:
         client = self.session.client("rds", region_name=region)
