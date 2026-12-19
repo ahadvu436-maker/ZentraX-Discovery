@@ -13,6 +13,8 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
+
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
 API_KEY = os.getenv("ZENTRAX_API_KEY", "change-this-local-demo-key")
@@ -64,9 +66,10 @@ def startup() -> None:
     init_db()
 
 def tenant(x_api_key: str | None = Header(default=None)) -> str:
-    if not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
+    try:
+        return resolve_tenant(x_api_key)
+    except TenantAuthenticationError:
         raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
-    return "local-demo-tenant"
 
 def audit(tenant_id: str, action: str, resource_id: str | None = None, details: dict[str, Any] | None = None) -> None:
     with connect() as db:
