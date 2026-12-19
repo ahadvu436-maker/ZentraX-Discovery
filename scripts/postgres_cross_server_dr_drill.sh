@@ -46,6 +46,10 @@ for attempt in $(seq 1 90); do
   sleep 1
 done
 pg_isready -h 127.0.0.1 -p "$source_port" -U postgres >/dev/null
+# Add a replication-only rule for Docker's bridge network; the stock image
+# intentionally has no pg_hba.conf entry for physical replication connections.
+docker exec "$source_name" bash -lc \
+  "printf '%s\\n' 'host replication postgres 172.16.0.0/12 scram-sha-256' >> \"\$PGDATA/pg_hba.conf\"; kill -HUP 1"
 source_dsn="host=127.0.0.1 port=$source_port user=postgres dbname=postgres"
 psql "$source_dsn" -X -v ON_ERROR_STOP=1 -c "CREATE TABLE dr_probe (marker text PRIMARY KEY)" >/dev/null
 psql "$source_dsn" -X -v ON_ERROR_STOP=1 -c "INSERT INTO dr_probe VALUES ('baseline')" >/dev/null
