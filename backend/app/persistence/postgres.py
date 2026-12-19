@@ -7,7 +7,6 @@ when the tenant context is absent.
 from __future__ import annotations
 
 import os
-import re
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -47,8 +46,8 @@ def normalize_tenant_id(tenant_id: str) -> str:
 def tenant_connection(tenant_id: str) -> Iterator[Connection]:
     """Open a transaction with a transaction-local tenant RLS context.
 
-    `set_config(..., true)` is transaction-local. It is cleared automatically
-    at transaction end, preventing tenant context from leaking across requests.
+    set_config(..., true) is transaction-local and is cleared at transaction
+    end. Connections are deliberately not shared between requests.
     """
     tenant_uuid = normalize_tenant_id(tenant_id)
     conn = psycopg.connect(get_database_url(), row_factory=dict_row)
@@ -80,7 +79,9 @@ def run_migrations() -> None:
         ).fetchone()
         if already_applied:
             return
-        conn.execute(migration_sql)
+        # The migration contains multiple SQL statements and a DO block.
+        # psycopg's extended/prepared execution does not accept that batch.
+        conn.execute(migration_sql, prepare=False)
         conn.execute(
             "INSERT INTO schema_migrations(version) VALUES (%s)",
             (_MIGRATION_NAME,),
