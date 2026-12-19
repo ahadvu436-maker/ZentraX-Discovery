@@ -37,7 +37,7 @@ class AwsScope:
         if any(
             not isinstance(region, str)
             or len(region) > 32
-            or re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\\d", region) is None
+            or re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\d", region) is None
             for region in regions
         ):
             raise ValueError("Invalid AWS region in authorized scope.")
