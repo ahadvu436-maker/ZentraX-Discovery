@@ -128,17 +128,11 @@ async def enforce_rate_limit(request: Request, call_next):
 
 
 def require_permission(permission: Permission):
-    def dependency(tenant_id: str = Depends(tenant)) -> None:
-        raw_roles = os.getenv("ZENTRAX_TENANT_ROLES", "{}")
+    def dependency(request: Request, x_api_key: str | None = Header(default=None)) -> None:
+        from backend.app.auth.request_identity import resolve_request_identity
+        identity = resolve_request_identity(request, x_api_key)
         try:
-            role_map = json.loads(raw_roles)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=503, detail="Role configuration is invalid")
-        if not isinstance(role_map, dict):
-            raise HTTPException(status_code=503, detail="Role configuration is invalid")
-        role = role_map.get(tenant_id, "viewer")
-        try:
-            authorize(role, permission)
+            authorize(identity["role"], permission)
         except AuthorizationError:
             raise HTTPException(status_code=403, detail="Insufficient role permissions")
     return dependency
@@ -186,14 +180,10 @@ def init_db() -> None:
         );
         """)
 
-def tenant(x_api_key: str | None = Header(default=None)) -> str:
-    try:
-        tenant_id = resolve_tenant(x_api_key)
-        if use_postgres():
-            return normalize_tenant_id(tenant_id)
-        return tenant_id
-    except (TenantAuthenticationError, PostgresConfigurationError):
-        raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
+def tenant(request: Request, x_api_key: str | None = Header(default=None)) -> str:
+    """Resolve either a current database-backed browser session or a service API key."""
+    from backend.app.auth.request_identity import resolve_request_identity
+    return resolve_request_identity(request, x_api_key)["tenant_id"]
 
 def require_scan_access(scan_id: str, tenant_id: str) -> None:
     """Fail closed when a scan is absent or belongs to another tenant."""
