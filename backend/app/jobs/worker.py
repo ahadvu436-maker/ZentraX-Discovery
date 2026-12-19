@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 import psycopg
@@ -105,7 +106,7 @@ def _execute_job(job: dict[str, Any], *, lost_lease: threading.Event) -> None:
             tenant_id=tenant_id, scan_id=job_id,
             authorization_reference=spec["reference"], provider=spec["provider"],
             scope=spec["scope"], result=result,
-            created_at=job["created_at"].isoformat(),
+            created_at=datetime.now(timezone.utc).isoformat(),
         )
         postgres_queue.finish(
             tenant_id=tenant_id, job_id=job_id, worker_id=job["_worker_id"],
