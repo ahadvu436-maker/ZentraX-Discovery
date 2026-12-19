@@ -29,9 +29,12 @@ class S3ObjectLockAnchorStore:
         self.bucket = bucket or os.getenv("ZENTRAX_AUDIT_ANCHOR_BUCKET")
         self.region = region or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
         self.kms_key_id = kms_key_id or os.getenv("ZENTRAX_AUDIT_ANCHOR_KMS_KEY_ID")
-        raw_days = retention_days if retention_days is not None else int(
-            os.getenv("ZENTRAX_AUDIT_ANCHOR_RETENTION_DAYS", "365")
-        )
+        try:
+            raw_days = retention_days if retention_days is not None else int(
+                os.getenv("ZENTRAX_AUDIT_ANCHOR_RETENTION_DAYS", "365")
+            )
+        except (TypeError, ValueError) as exc:
+            raise AuditAnchorError("Audit anchor retention days must be an integer.") from exc
         if not self.bucket or not self.region or not self.kms_key_id:
             raise AuditAnchorError(
                 "Audit anchor bucket, AWS region, and KMS key ID must be configured."
@@ -103,15 +106,24 @@ class S3ObjectLockAnchorStore:
             try:
                 head = self.client.head_object(Bucket=self.bucket, Key=key)
                 metadata = head.get("Metadata", {})
-                if metadata.get("anchor-sha256") != digest:
-                    raise AuditAnchorError("An existing S3 anchor object has a different digest.")
                 version_id = head.get("VersionId")
-                if not version_id:
-                    raise AuditAnchorError("Existing S3 anchor has no version ID.")
+                if not version_id or metadata.get("event-hash") != event_hash:
+                    raise AuditAnchorError("An existing S3 anchor object does not match this chain head.")
+                existing = self.client.get_object(
+                    Bucket=self.bucket, Key=key, VersionId=version_id
+                )
+                existing_payload = json.loads(existing["Body"].read())
+                if (existing_payload.get("tenant_id") != tenant_id
+                        or existing_payload.get("through_event_id") != event_id
+                        or existing_payload.get("event_hash") != event_hash):
+                    raise AuditAnchorError("An existing S3 anchor object has different content.")
+                actual_retention = head.get("ObjectLockRetainUntilDate")
+                if actual_retention is None:
+                    raise AuditAnchorError("Existing S3 anchor has no Object Lock retention.")
                 return {
                     "bucket": self.bucket, "key": key, "version_id": version_id,
-                    "etag": head.get("ETag"), "payload_sha256": digest,
-                    "retention_until": retention_until,
+                    "etag": head.get("ETag"), "payload_sha256": metadata.get("anchor-sha256"),
+                    "retention_until": actual_retention,
                 }
             except AuditAnchorError:
                 raise
@@ -127,6 +139,11 @@ class S3ObjectLockAnchorStore:
             metadata = response.get("Metadata", {})
             if metadata.get("anchor-sha256") != digest:
                 raise AuditAnchorError("S3 anchor object digest does not match its metadata.")
+            if response.get("ObjectLockMode") != "COMPLIANCE":
+                raise AuditAnchorError("S3 anchor is not protected by COMPLIANCE retention.")
+            retain_until = response.get("ObjectLockRetainUntilDate")
+            if retain_until is None or retain_until <= datetime.now(timezone.utc):
+                raise AuditAnchorError("S3 anchor Object Lock retention is missing or expired.")
             return payload
         except AuditAnchorError:
             raise
