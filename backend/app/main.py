@@ -10,10 +10,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
+from backend.app.security.rbac import Permission, authorize, AuthorizationError
+from backend.app.security.rate_limit import FixedWindowRateLimiter
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
@@ -25,12 +28,41 @@ async def lifespan(_: FastAPI):
     yield
 
 
+rate_limiter = FixedWindowRateLimiter(limit=int(os.getenv("ZENTRAX_RATE_LIMIT", "120")), window_seconds=60)
+
 app = FastAPI(
     title="ZentraX Discovery API",
     version="0.1.0",
     description="Read-only infrastructure inventory and resilience gap assessment. Demo data only; customer connectors require explicit authorization.",
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def enforce_rate_limit(request: Request, call_next):
+    """Apply a per-client fixed-window limit to API routes in this demo process."""
+    if request.url.path.startswith("/api/"):
+        client_key = request.client.host if request.client else "unknown"
+        if not rate_limiter.allow(client_key):
+            return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
+    return await call_next(request)
+
+
+def require_permission(permission: Permission):
+    def dependency(tenant_id: str = Depends(tenant)) -> None:
+        raw_roles = os.getenv("ZENTRAX_TENANT_ROLES", "{}")
+        try:
+            role_map = json.loads(raw_roles)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=503, detail="Role configuration is invalid")
+        if not isinstance(role_map, dict):
+            raise HTTPException(status_code=503, detail="Role configuration is invalid")
+        role = role_map.get(tenant_id, "viewer")
+        try:
+            authorize(role, permission)
+        except AuthorizationError:
+            raise HTTPException(status_code=403, detail="Insufficient role permissions")
+    return dependency
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -150,7 +182,7 @@ def health() -> dict:
     return {"status": "ok", "service": "zentrax-discovery", "version": app.version, "mode": "read-only-demo"}
 
 @app.post("/api/v1/scans")
-def create_scan(payload: ScanRequest, tenant_id: str = Depends(tenant)) -> dict:
+def create_scan(payload: ScanRequest, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_CREATE))) -> dict:
     scan_id = str(uuid.uuid4())
     created = now()
     assets, edges, findings = demo_inventory(scan_id, tenant_id)
@@ -166,13 +198,13 @@ def create_scan(payload: ScanRequest, tenant_id: str = Depends(tenant)) -> dict:
     return {"scan_id": scan_id, "status": "completed", "created_at": created, "provider": "demo", "assets_discovered": len(assets), "dependencies_mapped": len(edges), "findings": len(findings), "notice": "Synthetic demo inventory only; no customer infrastructure was contacted."}
 
 @app.get("/api/v1/scans")
-def list_scans(tenant_id: str = Depends(tenant)) -> list[dict]:
+def list_scans(tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> list[dict]:
     with connect() as db:
         rows = db.execute("SELECT id, status, scope_json, created_at FROM scans WHERE tenant_id=? ORDER BY created_at DESC", (tenant_id,)).fetchall()
     return [{"scan_id": r["id"], "status": r["status"], "scope": json.loads(r["scope_json"]), "created_at": r["created_at"]} for r in rows]
 
 @app.get("/api/v1/scans/{scan_id}")
-def get_scan(scan_id: str, tenant_id: str = Depends(tenant)) -> dict:
+def get_scan(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> dict:
     with connect() as db:
         row = db.execute("SELECT * FROM scans WHERE id=? AND tenant_id=?", (scan_id, tenant_id)).fetchone()
     if not row:
@@ -180,28 +212,28 @@ def get_scan(scan_id: str, tenant_id: str = Depends(tenant)) -> dict:
     return {"scan_id": row["id"], "status": row["status"], "scope": json.loads(row["scope_json"]), "created_at": row["created_at"]}
 
 @app.get("/api/v1/scans/{scan_id}/assets")
-def get_assets(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+def get_assets(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> list[dict]:
     require_scan_access(scan_id, tenant_id)
     with connect() as db:
         rows = db.execute("SELECT * FROM assets WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
     return [{"id": r["id"], "name": r["name"], "type": r["asset_type"], "provider": r["provider"], "region": r["region"], "criticality": r["criticality"], "metadata": json.loads(r["metadata_json"])} for r in rows]
 
 @app.get("/api/v1/scans/{scan_id}/dependencies")
-def get_dependencies(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+def get_dependencies(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> list[dict]:
     require_scan_access(scan_id, tenant_id)
     with connect() as db:
         rows = db.execute("SELECT source_asset_id, target_asset_id, relationship FROM dependencies WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
     return [dict(r) for r in rows]
 
 @app.get("/api/v1/scans/{scan_id}/findings")
-def get_findings(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+def get_findings(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> list[dict]:
     require_scan_access(scan_id, tenant_id)
     with connect() as db:
         rows = db.execute("SELECT * FROM findings WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
     return [{"id": r["id"], "severity": r["severity"], "title": r["title"], "description": r["description"], "evidence": json.loads(r["evidence_json"]), "recommendation": r["recommendation"]} for r in rows]
 
 @app.get("/api/v1/scans/{scan_id}/report")
-def get_report(scan_id: str, tenant_id: str = Depends(tenant)) -> dict:
+def get_report(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> dict:
     scan = get_scan(scan_id, tenant_id)
     assets = get_assets(scan_id, tenant_id)
     deps = get_dependencies(scan_id, tenant_id)
@@ -209,7 +241,7 @@ def get_report(scan_id: str, tenant_id: str = Depends(tenant)) -> dict:
     return {"product": "ZentraX Discovery", "report_version": "0.1", "generated_at": now(), "scan": scan, "summary": {"asset_count": len(assets), "dependency_count": len(deps), "finding_count": len(findings), "severity_counts": {s: sum(1 for f in findings if f["severity"] == s) for s in ("critical", "high", "medium", "low")}}, "assets": assets, "dependencies": deps, "findings": findings, "limitations": ["Demo provider uses synthetic data.", "Findings require human validation.", "No restore test or remediation is performed."]}
 
 @app.get("/api/v1/audit")
-def get_audit(tenant_id: str = Depends(tenant)) -> list[dict]:
+def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.AUDIT_READ))) -> list[dict]:
     with connect() as db:
         rows = db.execute("SELECT action, resource_id, created_at, details_json FROM audit_events WHERE tenant_id=? ORDER BY created_at DESC LIMIT 100", (tenant_id,)).fetchall()
     return [{"action": r["action"], "resource_id": r["resource_id"], "created_at": r["created_at"], "details": json.loads(r["details_json"])} for r in rows]
