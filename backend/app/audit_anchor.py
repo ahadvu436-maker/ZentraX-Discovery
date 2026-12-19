@@ -51,7 +51,7 @@ class S3ObjectLockAnchorStore:
                 raise AuditAnchorError("boto3 is required for S3 audit anchoring.") from exc
             self.client = boto3.client("s3", region_name=self.region)
 
-    def _assert_object_lock_ready(self) -> None:
+    def _assert_object_lock_ready(self) -> int:
         try:
             versioning = self.client.get_bucket_versioning(Bucket=self.bucket)
             lock = self.client.get_object_lock_configuration(Bucket=self.bucket)
@@ -59,16 +59,24 @@ class S3ObjectLockAnchorStore:
             raise AuditAnchorError("Could not verify S3 Object Lock bucket configuration.") from exc
         if versioning.get("Status") != "Enabled":
             raise AuditAnchorError("Audit anchor bucket versioning must be enabled.")
-        if lock.get("ObjectLockConfiguration", {}).get("ObjectLockEnabled") != "Enabled":
+        configuration = lock.get("ObjectLockConfiguration", {})
+        if configuration.get("ObjectLockEnabled") != "Enabled":
             raise AuditAnchorError("Audit anchor bucket must have Object Lock enabled.")
+        default = configuration.get("Rule", {}).get("DefaultRetention", {})
+        if default.get("Days") is not None:
+            return int(default["Days"])
+        if default.get("Years") is not None:
+            return int(default["Years"]) * 366
+        return 0
 
     def put_anchor(self, *, tenant_id: str, event_id: int, event_hash: str,
                    previous_hash: str | None, event_created_at: str) -> dict[str, Any]:
         tenant_id = str(UUID(tenant_id))
         if event_id <= 0 or len(event_hash) != 64:
             raise AuditAnchorError("Audit anchor head is invalid.")
+        default_retention_days = self._assert_object_lock_ready()
         now = datetime.now(timezone.utc)
-        retention_until = now + timedelta(days=self.retention_days)
+        retention_until = now + timedelta(days=max(self.retention_days, default_retention_days))
         payload = {
             "schema": "zentrax.audit-anchor.v1",
             "tenant_id": tenant_id,
@@ -82,7 +90,6 @@ class S3ObjectLockAnchorStore:
         body = _canonical(payload)
         digest = hashlib.sha256(body).hexdigest()
         key = f"zentrax-audit/v1/{tenant_id}/{event_id}/{event_hash}.json"
-        self._assert_object_lock_ready()
         try:
             response = self.client.put_object(
                 Bucket=self.bucket, Key=key, Body=body, ContentType="application/json",
