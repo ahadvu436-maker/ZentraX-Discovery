@@ -46,13 +46,7 @@ WAL files alone are not a restorable database. Take regular PostgreSQL physical 
 
 On an isolated recovery host, provision a compatible PostgreSQL major version, restore a verified base backup into an empty data directory, and configure:
 
-```conf
-restore_command = 'ZENTRAX_WAL_AGE_IDENTITY_FILE=/secure/recovery/zentrax-age-identity age-placeholder'
-recovery_target_time = '2026-12-19 12:00:00+00'
-recovery_target_action = 'pause'
-```
-
-The `restore_command` example above is intentionally a placeholder: replace it with the actual executable invocation below, and configure the identity path in the PostgreSQL service environment:
+Configure the identity path in the PostgreSQL service environment, then use the actual executable invocation:
 
 ```conf
 restore_command = '/opt/zentrax/scripts/postgres_wal_restore.sh "%f" "%p"'
