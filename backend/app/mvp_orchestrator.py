@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.app.auth.authorization_store import verify_registered_authorization
 from backend.app.cloud_scan_service import run_authorized_cloud_discovery
 from backup_discovery.analyzer import analyze_backup_assets
 from dependency_engine.mapper import build_dependency_map
@@ -53,6 +54,7 @@ def _normalize_assets(provider_result: dict[str, Any]) -> list[dict[str, Any]]:
 def run_unified_discovery(
     *,
     provider: str,
+    tenant_id: str,
     authorization_reference: str,
     account_id: str | None = None,
     regions: tuple[str, ...] = (),
@@ -65,15 +67,32 @@ def run_unified_discovery(
 ) -> dict[str, Any]:
     """Run one explicitly scoped read-only provider scan and compose MVP analyses.
 
-    The caller must independently verify the customer's written authorization
-    and resolve credentials from a server-side credential source. No credential
-    is accepted in this function's public request contract or returned payload.
+    Authorization is loaded from the tenant-scoped PostgreSQL registry and
+    verified before any provider collector is invoked. Credentials are resolved
+    server-side; no credential is accepted in this function's public request
+    contract or returned payload. The registry row must originate from a trusted
+    onboarding process that independently verifies the customer approval.
     """
     normalized_provider = provider.strip().lower() if isinstance(provider, str) else ""
     if normalized_provider not in SUPPORTED_PROVIDERS:
         raise ValueError("Unsupported provider. Choose aws, azure or gcp.")
     if not isinstance(authorization_reference, str) or not authorization_reference.strip():
         raise ValueError("A customer authorization reference is required.")
+
+    if normalized_provider == "aws":
+        requested_scope = (account_id, *regions) if account_id else ()
+    elif normalized_provider == "azure":
+        requested_scope = tuple(subscription_ids)
+    else:
+        requested_scope = tuple(project_ids)
+
+    # Fail closed before contacting a cloud provider if tenant authorization is absent.
+    verify_registered_authorization(
+        tenant_id=tenant_id,
+        reference=authorization_reference,
+        provider=normalized_provider,
+        requested_scope=requested_scope,
+    )
 
     provider_result = run_authorized_cloud_discovery(
         provider=normalized_provider,
