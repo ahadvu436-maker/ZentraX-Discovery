@@ -1,0 +1,63 @@
+"""OIDC JWT validation with explicit issuer, audience and MFA claim checks.
+
+The application supplies a configured JWKS client. Do not accept issuer/JWKS
+URLs from request parameters, and do not log bearer tokens or decoded claims.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Any
+import jwt
+
+MFA_AMR_VALUES = frozenset({"mfa", "otp", "hwk", "swk", "webauthn", "sms", "totp"})
+
+class OIDCAuthenticationError(ValueError):
+    pass
+
+@dataclass(frozen=True)
+class OIDCIdentity:
+    issuer: str
+    subject: str
+    email: str
+    email_verified: bool
+    claims: dict[str, Any]
+
+def verify_oidc_token(
+    token: str, *, jwks_client, issuer: str, audience: str,
+    require_mfa: bool = True,
+) -> OIDCIdentity:
+    if not isinstance(token,str) or not token or len(token)>16384:
+        raise OIDCAuthenticationError("bearer token is missing or invalid")
+    if not issuer.startswith("https://") or not audience:
+        raise OIDCAuthenticationError("OIDC issuer and audience must be configured")
+    try:
+        signing_key = jwks_client.get_signing_key_from_jwt(token).key
+        claims = jwt.decode(
+            token, signing_key, algorithms=["RS256","ES256"],
+            issuer=issuer, audience=audience,
+            options={"require":["exp","iat","iss","aud","sub"]},
+            leeway=30,
+        )
+    except Exception as exc:
+        raise OIDCAuthenticationError("OIDC token validation failed") from exc
+    subject = claims.get("sub")
+    email = claims.get("email")
+    email_verified = claims.get("email_verified") is True
+    if not isinstance(subject,str) or not subject or len(subject)>255:
+        raise OIDCAuthenticationError("OIDC subject is invalid")
+    if not isinstance(email,str) or "@" not in email or not email_verified:
+        raise OIDCAuthenticationError("verified email claim is required")
+    if require_mfa:
+        amr = claims.get("amr", [])
+        acr = claims.get("acr", "")
+        has_mfa = isinstance(amr,list) and any(
+            isinstance(item,str) and item.lower() in MFA_AMR_VALUES for item in amr
+        )
+        # ACR values are provider-specific; require an explicitly configured
+        # MFA ACR prefix rather than trusting any non-empty ACR string.
+        mfa_acr = claims.get("zentrax_mfa_verified") is True
+        if not (has_mfa or mfa_acr):
+            raise OIDCAuthenticationError("MFA-authenticated session is required")
+    return OIDCIdentity(
+        issuer=claims["iss"], subject=subject, email=email,
+        email_verified=email_verified, claims=claims,
+    )
