@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, Boxes, CheckCircle2,
-  ChevronDown, CircleHelp, Cloud, Command, Database, FileBarChart2, GitBranch,
-  KeyRound, Layers3, LockKeyhole, Menu, Network, RefreshCw, Search, Server,
+  ChevronDown, CircleHelp, Cloud, Database, FileBarChart2, GitBranch,
+  KeyRound, Layers3, LockKeyhole, Menu, RefreshCw, Search, Server,
   Shield, ShieldCheck, SlidersHorizontal, Sparkles, X
 } from "lucide-react";
-import { ApiError, Asset, downloadReport, Finding, request, Scan } from "./api";
+import { Asset, downloadReport, Finding, request, Scan } from "./api";
 
 type Section = "overview" | "infrastructure" | "exposure" | "history" | "risk" | "dependencies" | "recovery" | "reports" | "audit";
 type Notice = { kind: "success" | "error" | "info"; message: string };
@@ -98,7 +99,7 @@ export default function App() {
     if (connected && scanId) void loadSelectedScan(scanId);
   }, [connected, scanId, loadSelectedScan]);
 
-  async function connectApi(event: React.FormEvent) {
+  async function connectApi(event: FormEvent) {
     event.preventDefault();
     if (!apiKey.trim()) { setNotice({ kind: "error", message: "Enter the tenant API key to connect." }); return; }
     setConnecting(true);
@@ -286,7 +287,7 @@ function Metric({ icon: Icon, label, value, detail, tone = "" }: { icon: typeof 
   return <div className="metric-card"><div className="metric-top"><span>{label}</span><div className={`metric-icon ${tone}`}><Icon size={17} /></div></div><strong>{value}</strong><small>{detail}</small></div>;
 }
 
-function PanelHeader({ title, subtitle, action }: { title: string; subtitle: string; action?: React.ReactNode }) {
+function PanelHeader({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) {
   return <div className="panel-header"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>;
 }
 
