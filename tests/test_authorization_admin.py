@@ -99,8 +99,8 @@ def test_registration_persists_exact_scope_and_document_provenance(monkeypatch):
     assert result["scope"] == ["123456789012", "us-east-1"]
     insert = conn.calls[0]
     assert "INSERT INTO authorization_records" in insert[0]
-    assert '"document_sha256": "' + "a" * 64 + '"' in insert[1][8]
-    assert insert[1][9] == "customer-security-owner"
+    assert '"document_sha256": "' + "a" * 64 + '"' in insert[1][7]
+    assert insert[1][8] == "customer-security-owner"
 
 
 def test_revocation_is_tenant_scoped_and_updates_only_active_record(monkeypatch):
