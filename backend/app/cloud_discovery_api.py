@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.cloud_authorization import CloudAuthorizationError, validate_requested_scope
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository, PostgresCloudJobStoreError
+from backend.app.postgres_audit_chain import PostgresAuditChainRepository, PostgresAuditChainError
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
 from database.postgres_authorization import (
     PostgresAuthorizationStoreError,
@@ -131,3 +132,33 @@ def get_cloud_discovery_job(
     if job is None:
         raise HTTPException(status_code=404, detail="Cloud-discovery job not found")
     return job
+
+
+@router.get("/api/v1/cloud-discovery/audit/events")
+def list_cloud_discovery_audit_events(
+    limit: int = 100,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.AUDIT_READ)
+    try:
+        events = PostgresAuditChainRepository().list_events(
+            tenant_id=tenant_id, limit=limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Audit limit must be between 1 and 500") from exc
+    except PostgresAuditChainError as exc:
+        raise HTTPException(status_code=503, detail="Audit ledger is unavailable") from exc
+    return {"events": events, "count": len(events)}
+
+
+@router.get("/api/v1/cloud-discovery/audit/verify")
+def verify_cloud_discovery_audit_chain(
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.AUDIT_READ)
+    try:
+        return PostgresAuditChainRepository().verify(tenant_id=tenant_id)
+    except PostgresAuditChainError as exc:
+        raise HTTPException(status_code=503, detail="Audit ledger is unavailable") from exc
