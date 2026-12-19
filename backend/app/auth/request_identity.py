@@ -56,3 +56,32 @@ def get_request_identity(
 ) -> dict[str, str]:
     """FastAPI-cached dependency shared by tenant and permission checks."""
     return resolve_request_identity(request, x_api_key)
+
+def validate_browser_csrf_origin(request: Request) -> None:
+    """Require the configured application Origin for cookie-authenticated writes."""
+    from urllib.parse import urlparse
+
+    if request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return
+    if not request.url.path.startswith("/api/") or SESSION_COOKIE not in request.cookies:
+        return
+
+    configured_redirect = os.getenv("ZENTRAX_OIDC_REDIRECT_URI", "").strip()
+    expected = urlparse(configured_redirect)
+    origin = request.headers.get("origin", "").strip()
+    supplied = urlparse(origin)
+
+    if (
+        expected.scheme != "https"
+        or not expected.netloc
+        or supplied.scheme != "https"
+        or not supplied.netloc
+        or supplied.path
+        or supplied.params
+        or supplied.query
+        or supplied.fragment
+        or not origin
+        or origin != f"{expected.scheme}://{expected.netloc}"
+    ):
+        raise HTTPException(status_code=403, detail="Browser request Origin validation failed")
+
