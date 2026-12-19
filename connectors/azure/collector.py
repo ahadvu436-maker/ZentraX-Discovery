@@ -51,7 +51,9 @@ class AzureDiscoveryCollector:
         )
         assets: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
+        authorized_subscriptions = {str(UUID(value)) for value in self.scope.subscription_ids}
         skip_token = None
+        seen_skip_tokens: set[str] = set()
         try:
             while True:
                 options = {"$top": 1000}
@@ -67,6 +69,16 @@ class AzureDiscoveryCollector:
                 for row in rows:
                     row = dict(row)
                     resource_id = str(row.get("id", ""))
+                    try:
+                        row_subscription = str(UUID(str(row.get("subscriptionId", ""))))
+                    except (ValueError, TypeError, AttributeError):
+                        row_subscription = ""
+                    if row_subscription not in authorized_subscriptions:
+                        errors.append({
+                            "service": "azure_resource_graph",
+                            "error": "OutOfScopeOrMissingSubscription",
+                        })
+                        continue
                     resource_type = str(row.get("type", "unknown")).lower()
                     props = row.get("properties") or {}
                     if not isinstance(props, dict):
@@ -89,9 +101,17 @@ class AzureDiscoveryCollector:
                         "observed": observed,
                         "evidence_source": "azure.resource_graph.Resources",
                     })
-                skip_token = getattr(response, "skip_token", None)
-                if not skip_token:
+                next_token = getattr(response, "skip_token", None)
+                if not next_token:
                     break
+                if next_token in seen_skip_tokens:
+                    errors.append({
+                        "service": "azure_resource_graph",
+                        "error": "RepeatedContinuationToken",
+                    })
+                    break
+                seen_skip_tokens.add(next_token)
+                skip_token = next_token
         except Exception as exc:
             errors.append({"service": "azure_resource_graph", "error": type(exc).__name__})
         return {
