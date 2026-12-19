@@ -56,6 +56,9 @@ def _config() -> dict[str, str]:
             raise HTTPException(status_code=503, detail="OIDC endpoints must use HTTPS")
     if len(values["session_secret"]) < 32:
         raise HTTPException(status_code=503, detail="Session signing secret must be at least 32 characters")
+    mfa_setting = os.getenv("ZENTRAX_OIDC_REQUIRE_MFA", "true").lower()
+    if mfa_setting not in {"true", "false"}:
+        raise HTTPException(status_code=503, detail="OIDC MFA policy configuration is invalid")
     return values
 
 
@@ -238,6 +241,11 @@ def session_me(request: Request):
 @router.post("/logout")
 def session_logout(request: Request):
     cfg = _config()
+    origin = request.headers.get("origin")
+    redirect = urlparse(cfg["redirect_uri"])
+    expected_origin = f"{redirect.scheme}://{redirect.netloc}"
+    if not origin or not hmac.compare_digest(origin.rstrip("/"), expected_origin):
+        raise HTTPException(status_code=403, detail="Logout origin validation failed")
     token = request.cookies.get(SESSION_COOKIE, "")
     if token:
         try:
