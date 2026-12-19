@@ -16,6 +16,7 @@ from uuid import UUID
 
 import httpx
 import jwt
+import psycopg
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -164,6 +165,8 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
         )
     except MembershipNotFoundError:
         raise HTTPException(status_code=403, detail="User is not a member of this tenant")
+    except psycopg.Error:
+        raise HTTPException(status_code=503, detail="Tenant identity service is unavailable")
     except (httpx.HTTPError, ValueError, KeyError, OIDCAuthenticationError):
         raise HTTPException(status_code=401, detail="OIDC authentication failed")
 
@@ -212,15 +215,18 @@ def _active_session(request: Request) -> tuple[dict, dict]:
         session_id = str(UUID(claims["sid"]))
     except (jwt.PyJWTError, KeyError, TypeError, PostgresConfigurationError):
         raise HTTPException(status_code=401, detail="Browser session is invalid or expired")
-    with tenant_connection(tenant) as conn:
-        row = conn.execute(
-            """SELECT s.id,s.user_id,s.expires_at,s.revoked_at,u.email,u.display_name,m.role
-               FROM user_sessions s
-               JOIN users u ON u.id=s.user_id
-               JOIN tenant_memberships m ON m.user_id=s.user_id AND m.tenant_id=s.tenant_id
-               WHERE s.id=%s AND s.tenant_id=%s""",
-            (session_id, tenant),
-        ).fetchone()
+    try:
+        with tenant_connection(tenant) as conn:
+            row = conn.execute(
+                """SELECT s.id,s.user_id,s.expires_at,s.revoked_at,u.email,u.display_name,m.role
+                   FROM user_sessions s
+                   JOIN users u ON u.id=s.user_id
+                   JOIN tenant_memberships m ON m.user_id=s.user_id AND m.tenant_id=s.tenant_id
+                   WHERE s.id=%s AND s.tenant_id=%s""",
+                (session_id, tenant),
+            ).fetchone()
+    except psycopg.Error:
+        raise HTTPException(status_code=503, detail="Browser session store is unavailable")
     if row is None or row["revoked_at"] is not None or row["expires_at"] <= datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="Browser session has been revoked or expired")
     if str(row["user_id"]) != claims["sub"] or row["role"] != claims["role"]:
