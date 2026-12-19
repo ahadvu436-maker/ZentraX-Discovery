@@ -82,9 +82,9 @@ def claim(*, tenant_id: str, worker_id: str, lease_seconds: int = 120,
             return None
         claimed = conn.execute(
             """UPDATE discovery_jobs
-               SET status='running',attempts=attempts+1,lease_owner=?,
-                   lease_expires_at=?,updated_at=?
-               WHERE id=? AND tenant_id=? AND status='queued'
+               SET status='running',attempts=attempts+1,lease_owner=%s,
+                   lease_expires_at=%s,updated_at=%s
+               WHERE id=%s AND tenant_id=%s AND status='queued'
                RETURNING id,tenant_id,job_type,payload,status,attempts,max_attempts,
                          run_at,lease_owner,lease_expires_at,last_error,created_at,updated_at""",
             (worker_id, lease_until, current, row["id"], tenant),
