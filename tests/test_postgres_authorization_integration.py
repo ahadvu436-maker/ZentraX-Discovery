@@ -224,3 +224,50 @@ def test_real_postgres_external_audit_anchor_registry_is_tenant_scoped():
 
     with psycopg.connect(DSN) as connection:
         assert connection.execute("SELECT count(*) FROM audit_external_anchors").fetchone()[0] == 0
+
+
+def test_real_postgres_tenant_memberships_are_row_level_isolated():
+    from uuid import uuid4
+
+    tenant_a = "11111111-1111-4111-8111-111111111111"
+    tenant_b = "22222222-2222-4222-8222-222222222222"
+    user_a, user_b = str(uuid4()), str(uuid4())
+
+    # Seed identity and membership records with the migration/admin connection.
+    with psycopg.connect(ADMIN_DSN or DSN) as connection:
+        connection.execute(
+            "INSERT INTO users (id, email, display_name) VALUES (%s, %s, %s), (%s, %s, %s)",
+            (
+                user_a, f"{user_a}@membership.test", "Tenant A Analyst",
+                user_b, f"{user_b}@membership.test", "Tenant B Viewer",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO tenant_memberships (tenant_id, user_id, role) VALUES (%s, %s, %s), (%s, %s, %s)",
+            (tenant_a, user_a, "analyst", tenant_b, user_b, "viewer"),
+        )
+
+    with psycopg.connect(DSN) as connection:
+        # Missing tenant context must reveal no membership records.
+        assert connection.execute(
+            "SELECT count(*) FROM tenant_memberships"
+        ).fetchone()[0] == 0
+
+        connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_a,))
+        rows_a = connection.execute(
+            "SELECT user_id::text, role FROM tenant_memberships"
+        ).fetchall()
+        assert rows_a == [(user_a, "analyst")]
+
+        connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_b,))
+        rows_b = connection.execute(
+            "SELECT user_id::text, role FROM tenant_memberships"
+        ).fetchall()
+        assert rows_b == [(user_b, "viewer")]
+
+        # The runtime role can read memberships but cannot mutate role assignments.
+        with pytest.raises(psycopg.Error):
+            connection.execute(
+                "UPDATE tenant_memberships SET role='owner' WHERE tenant_id=%s",
+                (tenant_b,),
+            )
