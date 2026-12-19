@@ -95,7 +95,7 @@ rate_limiter = build_rate_limiter()
 
 from backend.app.auth.authorization_admin import router as authorization_admin_router
 from backend.app.auth.browser_oidc import router as browser_oidc_router
-from backend.app.auth.request_identity import get_request_identity
+from backend.app.auth.request_identity import get_request_identity, validate_browser_csrf_origin
 
 app = FastAPI(
     title="ZentraX Discovery API",
@@ -108,7 +108,11 @@ app.include_router(browser_oidc_router)
 
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
-    """Apply a shared Redis limit in configured deployments; fail closed on Redis outages."""
+    """Apply browser CSRF Origin validation and shared rate limits."""
+    try:
+        validate_browser_csrf_origin(request)
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     if request.url.path.startswith("/api/"):
         api_key = request.headers.get("x-api-key", "")
         if api_key:
