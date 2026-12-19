@@ -119,6 +119,8 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
     tenant_a = "11111111-1111-4111-8111-111111111111"
     tenant_b = "22222222-2222-4222-8222-222222222222"
     jobs = PostgresCloudJobRepository(dsn=DSN)
+    with psycopg.connect(DSN) as connection:
+        assert connection.execute("SELECT count(*) FROM cloud_discovery_jobs").fetchone()[0] == 0
     queued = jobs.enqueue(
         tenant_id=tenant_a,
         grant_id="integration-grant-queue-a",
