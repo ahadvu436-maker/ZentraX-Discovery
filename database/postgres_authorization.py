@@ -78,7 +78,7 @@ class PostgresCloudAuthorizationRepository:
     def _to_grant(row: tuple[Any, ...]) -> CloudAuthorizationGrant:
         return CloudAuthorizationGrant(
             grant_id=row[0],
-            tenant_id=row[1],
+            tenant_id=str(row[1]),
             authorization_reference=row[2],
             provider=row[3],
             credential_reference=row[4],
