@@ -76,3 +76,39 @@ resource mutation or remediation operation is exposed.
 - CI proves schema, persistence, tenant RLS and mocked role-resolution behavior.
   It does not prove a customer AWS trust policy, IAM policy, live account scan,
   production secret manager, or production deployment.
+
+
+## Durable background job lifecycle
+
+Apply migrations in order, including `database/migrations/003_cloud_discovery_jobs.sql`.
+The cloud-discovery API now validates the persisted tenant grant and exact requested
+scope, creates the PostgreSQL scan and job in one transaction, and returns HTTP 202
+with `job_id` and `scan_id`. Poll job state with
+`GET /api/v1/cloud-discovery/jobs/{job_id}`; the API key must belong to the same
+tenant and have scan-read permission. Other tenants receive no job details.
+
+Run a worker for each tenant using the same deployment environment and PostgreSQL
+runtime credentials:
+
+```bash
+ZENTRAX_WORKER_TENANT_ID=<tenant-uuid> python -m backend.app.cloud_discovery_worker
+```
+
+The worker is deliberately tenant-scoped. Multiple workers for one tenant can
+compete safely using PostgreSQL `FOR UPDATE SKIP LOCKED`. A worker lease expires
+after ten minutes; abandoned jobs are re-queued until the configured attempt limit
+is reached. Transient failures are retried after 30 seconds. Error responses and
+stored failure codes are generic and do not expose provider secrets.
+
+The runtime database role needs SELECT/INSERT/UPDATE on `scans`, SELECT/INSERT/
+UPDATE on `assets`, and SELECT/INSERT/UPDATE on `cloud_discovery_jobs`, plus the
+existing tenant-scoped authorization grants. Keep this role non-superuser and
+without BYPASSRLS. Each worker must use a tenant-scoped identity and the existing
+server-side AWS role binding. Do not expose worker credentials or the worker
+process to customer-facing clients.
+
+This queue is PostgreSQL-backed; it does not require Redis or Celery. It is not
+yet a general multi-tenant scheduler: deploy one worker process per tenant (or
+an operator-controlled tenant worker supervisor). Queue metrics, operator
+cancellation, dead-letter review, audit-chain event integration, and real AWS
+deployment validation remain outstanding.
