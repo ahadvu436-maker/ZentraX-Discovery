@@ -39,7 +39,7 @@ if [[ "$target_db" == "$source_db" ]]; then
   echo "Target database matches the source database; restore must use a separate database." >&2
   exit 2
 fi
-target_major="$(psql "$ZENTRAX_RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_setting(''server_version_num'')::int / 10000')"
+target_major="$(psql "$ZENTRAX_RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT current_setting('server_version_num')::int / 10000")"
 restore_version="$(pg_restore --version)"
 restore_major="$(printf '%s' "$restore_version" | sed -E 's/.* ([0-9]+)(\..*)?$/\1/')"
 source_major="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_server_major"])' "$backup_path.manifest.json")"
