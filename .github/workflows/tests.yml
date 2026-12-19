@@ -102,6 +102,14 @@ jobs:
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_class WHERE relname='assets' AND relrowsecurity AND relforcerowsecurity")" = "1"
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_trigger WHERE tgname='audit_events_no_update' AND NOT tgisinternal")" = "1"
           echo "Backup checksum, archive integrity, restored tenant data, RLS flags, and append-only trigger verified."
+          ZENTRAX_POSTGRES_DSN="$RESTORE_DSN" python - <<'PY'
+          from backend.app.postgres_audit_chain import PostgresAuditChainRepository
+          repo = PostgresAuditChainRepository()
+          result = repo.verify(tenant_id="11111111-1111-4111-8111-111111111111")
+          assert result["valid"] is True, result
+          assert result["checked_events"] >= 1, result
+          print("Restored audit hash chain verified:", result["checked_events"], "events")
+          PY
 
   frontend-build:
     runs-on: ubuntu-latest
