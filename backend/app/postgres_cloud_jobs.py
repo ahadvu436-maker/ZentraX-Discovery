@@ -158,8 +158,8 @@ class PostgresCloudJobRepository:
                 cur.execute(
                     """UPDATE cloud_discovery_jobs SET status=%s, updated_at=now(),
                     completed_at=now(), locked_at=NULL, worker_id=NULL, last_error=NULL
-                    WHERE tenant_id=%s AND id=%s AND scan_id=%s AND status='running'""",
-                    (status, tenant_id, str(UUID(job_id)), str(UUID(scan_id))),
+                    WHERE tenant_id=%s AND id=%s AND scan_id=%s AND worker_id=%s AND status='running'""",
+                    (status, tenant_id, str(UUID(job_id)), str(UUID(scan_id)), worker_id),
                 )
                 if cur.rowcount != 1:
                     raise PostgresCloudJobStoreError("Job state changed before completion.")
@@ -181,9 +181,9 @@ class PostgresCloudJobRepository:
                     SET status=%s, available_at=now() + interval '30 seconds',
                         locked_at=NULL, worker_id=NULL, last_error=%s, updated_at=now(),
                         completed_at=CASE WHEN %s THEN NULL ELSE now() END
-                    WHERE tenant_id=%s AND id=%s AND scan_id=%s AND status='running'""",
+                    WHERE tenant_id=%s AND id=%s AND scan_id=%s AND worker_id=%s AND status='running'""",
                     ("queued" if retry else "failed", safe_error, retry, tenant_id,
-                     str(UUID(job_id)), str(UUID(scan_id))),
+                     str(UUID(job_id)), str(UUID(scan_id)), worker_id),
                 )
                 if cur.rowcount != 1:
                     raise PostgresCloudJobStoreError("Job state changed before failure update.")
