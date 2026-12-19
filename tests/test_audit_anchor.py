@@ -178,3 +178,25 @@ def test_external_anchor_verification_fails_if_current_chain_is_invalid():
         audit_repository=FakeAuditRepository(valid=False),
     )
     assert result == {"valid": False, "reason": "audit_chain_invalid"}
+
+
+def test_s3_anchor_never_shortens_bucket_default_retention():
+    class LongerDefault(FakeS3Client):
+        def get_object_lock_configuration(self, **kwargs):
+            return {"ObjectLockConfiguration": {
+                "ObjectLockEnabled": "Enabled",
+                "Rule": {"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 400}},
+            }}
+
+    client = LongerDefault()
+    store = S3ObjectLockAnchorStore(
+        bucket="immutable-audit", region="us-east-1", kms_key_id="alias/audit-key",
+        retention_days=365, client=client,
+    )
+    store.put_anchor(
+        tenant_id=TENANT, event_id=7, event_hash=EVENT_HASH,
+        previous_hash=None, event_created_at="2026-12-19T12:00:00+00:00",
+    )
+    assert client.put_args["ObjectLockRetainUntilDate"] >= (
+        datetime.now(timezone.utc) + timedelta(days=399)
+    )
