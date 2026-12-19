@@ -546,9 +546,10 @@ def enqueue_authorized_cloud_scan(
         scope = list(payload.project_ids)
     if len(scope) != len(set(scope)) or any(
         not isinstance(item, str) or not item or item != item.strip()
+        or any(char in item for char in "*?[]")
         for item in scope
     ):
-        raise HTTPException(status_code=422, detail="Scope identifiers must be unique exact values.")
+        raise HTTPException(status_code=422, detail="Scope identifiers must be unique exact values; wildcards are not supported.")
     from backend.app.jobs import postgres_queue
     try:
         job_id = postgres_queue.enqueue(
@@ -630,9 +631,10 @@ def create_authorized_cloud_scan(
 
     if len(set(scope)) != len(scope) or any(
         not isinstance(item, str) or not item or item != item.strip()
+        or any(char in item for char in "*?[]")
         for item in scope
     ):
-        raise HTTPException(status_code=422, detail="Scope identifiers must be unique exact values.")
+        raise HTTPException(status_code=422, detail="Scope identifiers must be unique exact values; wildcards are not supported.")
 
     from backend.app.auth.authorization import AuthorizationDenied
     from backend.app.mvp_orchestrator import run_unified_discovery
