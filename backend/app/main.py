@@ -128,9 +128,7 @@ async def enforce_rate_limit(request: Request, call_next):
 
 
 def require_permission(permission: Permission):
-    def dependency(request: Request, x_api_key: str | None = Header(default=None)) -> None:
-        from backend.app.auth.request_identity import resolve_request_identity
-        identity = resolve_request_identity(request, x_api_key)
+    def dependency(identity: dict[str, str] = Depends(__import__("backend.app.auth.request_identity", fromlist=["get_request_identity"]).get_request_identity)) -> None:
         try:
             authorize(identity["role"], permission)
         except AuthorizationError:
@@ -180,10 +178,9 @@ def init_db() -> None:
         );
         """)
 
-def tenant(request: Request, x_api_key: str | None = Header(default=None)) -> str:
-    """Resolve either a current database-backed browser session or a service API key."""
-    from backend.app.auth.request_identity import resolve_request_identity
-    return resolve_request_identity(request, x_api_key)["tenant_id"]
+def tenant(identity: dict[str, str] = Depends(__import__("backend.app.auth.request_identity", fromlist=["get_request_identity"]).get_request_identity)) -> str:
+    """Return tenant from the shared, request-cached authenticated identity."""
+    return identity["tenant_id"]
 
 def require_scan_access(scan_id: str, tenant_id: str) -> None:
     """Fail closed when a scan is absent or belongs to another tenant."""
