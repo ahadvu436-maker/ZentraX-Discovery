@@ -14,7 +14,7 @@ export ZENTRAX_POSTGRES_DSN='postgresql://BACKUP_ROLE:...@DB_HOST:5432/zentrax'
 bash scripts/postgres_backup.sh /secure/encrypted-volume/zentrax-$(date -u +%Y%m%dT%H%M%SZ).dump
 ```
 
-The script creates three files:
+The script requires the `pg_dump` major version to match the source server major version. The manifest records that server major version so the restore utility can require matching `pg_restore` and target-server versions; this avoids silently attempting an unsupported cross-major restore.\n\nThe script creates three files:
 
 - `.dump`: PostgreSQL custom-format archive.
 - `.dump.sha256`: SHA-256 checksum.
@@ -37,7 +37,7 @@ bash scripts/postgres_restore.sh /secure/encrypted-volume/zentrax-20261219T12000
 The restore utility:
 1. Requires the archive, checksum, and manifest.
 2. Verifies SHA-256 and manifest consistency.
-3. Checks the PostgreSQL archive table of contents.
+3. Checks the PostgreSQL archive table of contents and matching PostgreSQL major versions.
 4. Refuses a target database with the same name as the source.
 5. Refuses a target containing user tables, views, sequences, or foreign tables.
 6. Restores in one transaction with `--no-owner --no-acl`; it does not run destructive `--clean` operations.
