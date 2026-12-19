@@ -126,6 +126,27 @@ jobs:
           print("Restored audit hash chain verified:", result["checked_events"], "events")
           PY
 
+
+  disaster-recovery-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Install PostgreSQL 16 client tools and age
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --batch --yes --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] http://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16 age
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - name: Run cross-container encrypted disaster-recovery drill
+        run: |
+          bash -n scripts/postgres_cross_server_dr_drill.sh
+          bash scripts/postgres_cross_server_dr_drill.sh
+
+
   frontend-build:
     runs-on: ubuntu-latest
     defaults:
