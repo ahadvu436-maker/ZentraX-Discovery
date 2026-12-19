@@ -35,5 +35,5 @@ def test_cloud_discovery_request_rejects_duplicate_or_padded_scope():
 def test_main_api_registers_owner_gated_cloud_discovery_route():
     from backend.app.main import app
 
-    paths = {route.path for route in app.routes}
+    paths = app.openapi()["paths"]
     assert "/api/v1/cloud-discovery" in paths
