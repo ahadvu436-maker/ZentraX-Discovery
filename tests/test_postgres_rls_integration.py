@@ -17,9 +17,12 @@ from backend.app.persistence.postgres import (
     tenant_connection,
 )
 
-ADMIN_DSN = os.environ["ZENTRAX_DATABASE_URL"]
-RUNTIME_PASSWORD = "test-only-runtime-password"
+ADMIN_DSN = os.getenv("ZENTRAX_DATABASE_URL")
 RUNTIME_DSN = "postgresql://zentrax_test_runtime:test-only-runtime-password@localhost:5432/zentrax_test"
+pytestmark = pytest.mark.skipif(
+    not ADMIN_DSN,
+    reason="Live PostgreSQL tests run only in the postgres-rls CI job",
+)
 
 TENANT_A = "11111111-1111-4111-8111-111111111111"
 TENANT_B = "22222222-2222-4222-8222-222222222222"
@@ -34,7 +37,10 @@ def migrated_database_and_runtime_role():
     run_migrations()  # idempotence check
 
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
-        admin.execute("CREATE ROLE zentrax_test_runtime LOGIN PASSWORD %s", (RUNTIME_PASSWORD,))
+        # Fixed, test-only identifier and password; this database is disposable CI infrastructure.
+        admin.execute(
+            "CREATE ROLE zentrax_test_runtime LOGIN PASSWORD 'test-only-runtime-password'"
+        )
         admin.execute("GRANT CONNECT ON DATABASE zentrax_test TO zentrax_test_runtime")
         admin.execute("GRANT USAGE ON SCHEMA public TO zentrax_test_runtime")
         admin.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON scans TO zentrax_test_runtime")
@@ -51,6 +57,11 @@ def test_non_superuser_runtime_role_and_tenant_row_isolation(monkeypatch):
 
     with tenant_connection(TENANT_A) as conn:
         assert_runtime_role_is_not_superuser(conn)
+        role = conn.execute(
+            "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+        ).fetchone()
+        assert role["rolsuper"] is False
+        assert role["rolbypassrls"] is False
         conn.execute(
             "INSERT INTO scans (id, tenant_id, status, authorization_reference, scope) "
             "VALUES (%s, %s, 'succeeded', 'AUTH-A', '[]'::jsonb)",
@@ -66,7 +77,7 @@ def test_non_superuser_runtime_role_and_tenant_row_isolation(monkeypatch):
         visible = conn.execute("SELECT id FROM scans ORDER BY id").fetchall()
         assert [row["id"] for row in visible] == [UUID(SCAN_B)]
 
-        # A cross-tenant update is silently filtered by RLS, not applied.
+        # A cross-tenant update is filtered by RLS, not applied.
         result = conn.execute(
             "UPDATE scans SET status='failed' WHERE id=%s", (SCAN_A,)
         )
@@ -98,7 +109,11 @@ def test_transaction_local_tenant_context_is_cleared(monkeypatch):
     with psycopg.connect(RUNTIME_DSN) as conn:
         with conn.transaction():
             conn.execute("SELECT set_config('app.tenant_id', %s, true)", (TENANT_A,))
-            assert conn.execute("SELECT current_setting('app.tenant_id', true)").fetchone()[0] == TENANT_A
+            assert conn.execute(
+                "SELECT current_setting('app.tenant_id', true)"
+            ).fetchone()[0] == TENANT_A
         # The transaction-local setting must not leak into the next transaction.
-        value = conn.execute("SELECT current_setting('app.tenant_id', true)").fetchone()[0]
+        value = conn.execute(
+            "SELECT current_setting('app.tenant_id', true)"
+        ).fetchone()[0]
         assert value in (None, "")
