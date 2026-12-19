@@ -6,6 +6,8 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 
 - FastAPI demo API with synthetic demo data.
 - Tenant-specific API key authentication maps SHA-256 key hashes to tenant IDs; missing or invalid configuration fails closed.
+- RBAC enforced on API routes with Owner/Admin/Analyst/Viewer roles; unmapped tenants default to Viewer.
+- Local environment-backed secret provider, Fernet field-encryption helper, HMAC audit-chain verification helper, and per-process API rate limiting.
 - AWS read-only collector implemented for EC2 instances, RDS database instances and account-wide S3 bucket names/creation metadata.
 - AWS collector verifies that the active credentials resolve to the explicitly authorized 12-digit AWS account before collecting.
 - AWS collector reports service-level collection errors and known coverage limitations.
@@ -21,6 +23,8 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - Rule-based security/resilience gap analysis with evidence references.
 - Evidence-backed JSON/Markdown reports and dashboard.
 - Tenant-scoped authentication, audit events, scan scopes and background jobs.
+
+See [Security Core controls and limitations](docs/SECURITY_CORE.md) for role permissions, encryption/secrets setup, rate-limit behavior and production blockers.
 
 ## Safety boundary
 
@@ -68,7 +72,7 @@ To use the collector in an authorized test environment, configure credentials th
 
 ## Configuration and production readiness
 
-Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, rate limits, monitoring and external audit retention.
+Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, key rotation, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, distributed rate limits, persistent immutable audit retention, monitoring and external security review. Current security helpers are not a production certification.
 
 ## Project status
 
