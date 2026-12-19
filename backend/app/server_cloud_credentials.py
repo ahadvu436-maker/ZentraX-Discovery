@@ -1,7 +1,7 @@
-"""Tenant-bound AWS role assumption using server-side workload identity.
+"""Tenant-bound AWS role assumption using a managed server-side secret.
 
 The client supplies only an opaque credential reference. Role ARNs and external-ID
-secret names are configured by the operator; no cloud secret is accepted over HTTP.
+secret ARNs are operator-managed configuration; no cloud secret is accepted over HTTP.
 """
 from __future__ import annotations
 
@@ -15,26 +15,25 @@ from backend.app.cloud_authorization import (
     CloudCredentialResolver,
     ResolvedCloudCredential,
 )
-from backend.app.security.secrets import EnvironmentSecretProvider, SecretNotFoundError
 
 _ROLE_ARN = re.compile(r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$")
-_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,127}$")
+_SECRET_ARN = re.compile(
+    r"^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$"
+)
 
 
 class ServerSideCloudCredentialResolver(CloudCredentialResolver):
-    """Resolve AWS credentials by assuming a configured customer role.
+    """Resolve AWS credentials through Secrets Manager + STS AssumeRole.
 
     ZENTRAX_CLOUD_IDENTITY_BINDINGS is a JSON array with entries containing
-    tenant_id, provider, credential_reference, role_arn, and external_id_env.
-    The external ID value is read only from the server environment/secret injection.
-    Azure/GCP are deliberately rejected until their tenant-isolated workload
-    identity adapters are configured and reviewed.
+    tenant_id, provider, credential_reference, role_arn, and
+    external_id_secret_arn. The ZentraX workload identity needs narrowly scoped
+    secretsmanager:GetSecretValue permission for the configured external-ID secret.
+    Azure/GCP are rejected until their tenant-isolated adapters are reviewed.
     """
 
-    def __init__(self, *, session_factory: Any | None = None,
-                 secret_provider: EnvironmentSecretProvider | None = None) -> None:
+    def __init__(self, *, session_factory: Any | None = None) -> None:
         self._session_factory = session_factory
-        self._secret_provider = secret_provider or EnvironmentSecretProvider()
 
     def _session_factory_or_default(self):
         if self._session_factory is not None:
@@ -76,22 +75,21 @@ class ServerSideCloudCredentialResolver(CloudCredentialResolver):
             )
         binding = matches[0]
         role_arn = binding.get("role_arn")
-        external_id_env = binding.get("external_id_env")
+        secret_arn = binding.get("external_id_secret_arn")
         if not isinstance(role_arn, str) or not _ROLE_ARN.fullmatch(role_arn):
             raise CloudAuthorizationError("The configured AWS role ARN is invalid.")
-        if not isinstance(external_id_env, str) or not _ENV_NAME.fullmatch(external_id_env):
-            raise CloudAuthorizationError("The AWS external-ID secret reference is invalid.")
-
-        try:
-            external_id = self._secret_provider.get(external_id_env)
-        except (SecretNotFoundError, ValueError) as exc:
-            raise CloudAuthorizationError(
-                "The server-side AWS external-ID secret is unavailable."
-            ) from exc
+        if not isinstance(secret_arn, str) or not _SECRET_ARN.fullmatch(secret_arn):
+            raise CloudAuthorizationError("The AWS external-ID secret ARN is invalid.")
 
         session_factory = self._session_factory_or_default()
         try:
             source_session = session_factory()
+            secret_response = source_session.client("secretsmanager").get_secret_value(
+                SecretId=secret_arn
+            )
+            external_id = secret_response.get("SecretString")
+            if not isinstance(external_id, str) or not external_id:
+                raise ValueError("The configured external-ID secret has no string value.")
             response = source_session.client("sts").assume_role(
                 RoleArn=role_arn,
                 RoleSessionName="ZentraXDiscoveryReadOnly",
@@ -107,7 +105,7 @@ class ServerSideCloudCredentialResolver(CloudCredentialResolver):
         except Exception as exc:
             # Do not expose provider error strings, request IDs or credential material.
             raise CloudAuthorizationError(
-                "The configured AWS role could not be assumed."
+                "The configured AWS role could not be assumed using the managed secret."
             ) from exc
 
         return ResolvedCloudCredential(session=assumed_session)
