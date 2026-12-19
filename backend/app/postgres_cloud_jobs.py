@@ -39,14 +39,19 @@ class PostgresCloudJobRepository:
     def _set_tenant(cursor: Any, tenant_id: str) -> None:
         cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
 
-    def enqueue(self, *, tenant_id: str, scan_id: str, grant_id: str,
+    def enqueue(self, *, tenant_id: str, grant_id: str, authorization_reference: str,
                 provider: str, scope: dict[str, Any], max_attempts: int = 3) -> dict[str, Any]:
         tenant_id = self._tenant_id(tenant_id)
-        scan_id = str(UUID(scan_id))
+        scan_id = str(uuid4())
         job_id = str(uuid4())
         with self._connect() as conn:
             with conn.cursor() as cur:
                 self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """INSERT INTO scans (id, tenant_id, status, authorization_reference, scope)
+                    VALUES (%s, %s, 'queued', %s, %s::jsonb)""",
+                    (scan_id, tenant_id, authorization_reference, json.dumps(scope, sort_keys=True)),
+                )
                 cur.execute(
                     """INSERT INTO cloud_discovery_jobs
                     (id, tenant_id, scan_id, grant_id, provider, scope, status, max_attempts)
@@ -97,7 +102,7 @@ class PostgresCloudJobRepository:
                 cur.execute(
                     """UPDATE cloud_discovery_jobs
                     SET status='running', attempts=attempts+1, locked_at=now(),
-                        worker_id=%s, updated_at=now()
+                        worker_id=%s, last_error=NULL, updated_at=now()
                     WHERE tenant_id=%s AND id=%s""",
                     (worker_id, tenant_id, row[0]),
                 )
