@@ -9,6 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
+
+MAX_AUTHORIZED_REGIONS = 20
+
 try:
     import boto3
 except ImportError:  # Keep the demo app usable without the optional AWS dependency.
@@ -23,9 +26,14 @@ class AwsScope:
     def validate(self) -> None:
         if not self.account_id or not self.account_id.isdigit() or len(self.account_id) != 12:
             raise ValueError("A 12-digit AWS account ID is required.")
-        if not self.regions or len(self.regions) > 20:
-            raise ValueError("Provide between 1 and 20 explicitly authorized AWS regions.")
-        if any(not r or len(r) > 32 for r in self.regions):
+        # Materialize once so validation is deterministic for iterable inputs.
+        regions = tuple(self.regions)
+        region_count = len(regions)
+        if region_count < 1 or region_count > MAX_AUTHORIZED_REGIONS:
+            raise ValueError(
+                f"Provide between 1 and {MAX_AUTHORIZED_REGIONS} explicitly authorized AWS regions."
+            )
+        if any(not isinstance(r, str) or not r or len(r) > 32 for r in regions):
             raise ValueError("Invalid AWS region in authorized scope.")
 
 
