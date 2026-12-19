@@ -40,7 +40,7 @@ Keep the key in a secret manager and back it up securely. Losing the key makes e
 
 ## Rate limiting
 
-The API applies a fixed-window limit (default 120 requests per client IP per 60 seconds) to `/api/*`. This is process-local demo protection only. Production requires a shared Redis-backed limiter or API gateway/WAF, trusted proxy configuration and separate authentication throttles.
+The API middleware now selects a shared Redis-backed fixed-window limiter when `ZENTRAX_REDIS_URL` is configured. Redis keys contain a SHA-256 digest of the client identity; raw API keys are not used as Redis keys. Redis failures return HTTP 503 (fail closed), and production startup refuses to run without Redis. Local development may use the in-process limiter when Redis is not configured. Configure `ZENTRAX_RATE_LIMIT`, `ZENTRAX_RATE_LIMIT_WINDOW_SECONDS`, and `ZENTRAX_REDIS_URL`. Live Redis connectivity, multi-worker behavior and production proxy/IP identity policy still require deployment validation.
 
 ## Production blockers
 

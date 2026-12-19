@@ -1,0 +1,28 @@
+name: Dashboard build
+on:
+  pull_request:
+    paths:
+      - "dashboard/**"
+      - ".github/workflows/dashboard.yml"
+  push:
+    branches: ["work/dashboard-ui"]
+    paths:
+      - "dashboard/**"
+      - ".github/workflows/dashboard.yml"
+permissions:
+  contents: read
+jobs:
+  dashboard-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - run: npm audit --audit-level=high
+      - run: npm run lint
+      - run: npm run build

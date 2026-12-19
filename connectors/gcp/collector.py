@@ -6,6 +6,7 @@ Requires explicit project IDs and Cloud Asset API search permission. Uses ADC
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any
 
 try:
@@ -23,9 +24,10 @@ class GcpScope:
         if not self.project_ids or len(self.project_ids) > 100:
             raise ValueError("Provide between 1 and 100 explicitly authorized GCP projects.")
         for project in self.project_ids:
-            if (not isinstance(project, str) or not project or len(project) > 30
-                    or not project[0].islower()
-                    or not all(ch.islower() or ch.isdigit() or ch == "-" for ch in project)):
+            if (
+                not isinstance(project, str)
+                or re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project) is None
+            ):
                 raise ValueError("Invalid GCP project ID in authorized scope.")
         if len(set(self.project_ids)) != len(self.project_ids):
             raise ValueError("Duplicate GCP project IDs are not allowed.")

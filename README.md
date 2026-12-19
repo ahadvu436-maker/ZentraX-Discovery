@@ -7,7 +7,7 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - FastAPI demo API with synthetic demo data.
 - Tenant-specific API key authentication maps SHA-256 key hashes to tenant IDs; missing or invalid configuration fails closed.
 - RBAC enforced on API routes with Owner/Admin/Analyst/Viewer roles; unmapped tenants default to Viewer.
-- Local environment-backed secret provider, Fernet field-encryption helper, HMAC audit-chain verification helper, and per-process API rate limiting.
+- Local environment-backed secret provider, Fernet field-encryption helper, HMAC audit-chain verification helper, and API rate limiting with Redis-backed distributed mode when configured (local in-process fallback only for development).
 - AWS read-only collector implemented for EC2 instances, VPCs, subnets, security groups, EBS volumes, RDS, S3 bucket metadata, AWS Backup plans, vaults and recovery-point metadata.
 - AWS collector verifies that the active credentials resolve to the explicitly authorized 12-digit AWS account before collecting.
 - AWS collector reports service-level collection errors and known coverage limitations.
@@ -19,7 +19,7 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - PostgreSQL baseline migration with tenant-owned tables and row-level security policies; SQLite remains the active demo database.
 - Unit tests cover scope validation, account mismatch rejection, inventory normalization, analysis engines, profile guardrails and API tenant boundaries. Run with `pip install -r requirements-cloud.txt && pytest -q`.
 
-**Still not complete:** live AWS/Azure/GCP account validation, on-prem collectors, PostgreSQL runtime integration and migration runner, background scan workers/scheduling, OIDC/SSO and MFA, per-user identity lifecycle/RBAC, managed secrets and key rotation integration, distributed rate limiting, durable tamper-evident audit storage, production dashboard, PDF export, live provider dependency enrichment, independent security review and deployment.
+**Still not complete:** live AWS/Azure/GCP account validation, on-prem collectors, PostgreSQL runtime integration and migration runner, background scan workers/scheduling, OIDC/SSO and MFA, per-user identity lifecycle/RBAC, managed secrets and key rotation integration, live Redis connectivity/multi-worker validation, durable tamper-evident audit storage, production dashboard, PDF export, live provider dependency enrichment, independent security review and deployment.
 
 ## Planned MVP capabilities
 
