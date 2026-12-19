@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ZentraXDiscoveryReadOnlyInventory",
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity",
+        "ec2:DescribeInstances",
+        "ec2:DescribeVolumes",
+        "ec2:DescribeVpcs",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeSecurityGroups",
+        "rds:DescribeDBInstances",
+        "s3:ListAllMyBuckets",
+        "backup:ListBackupPlans",
+        "backup:ListBackupVaults",
+        "backup:ListRecoveryPointsByBackupVault"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
