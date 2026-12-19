@@ -75,6 +75,8 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
         args = {"project_ids": tuple(projects)}
     if len(scope) != len(set(scope)):
         raise ValueError("scope identifiers must be unique")
+    if any(any(char in item for char in "*?[]") for item in scope):
+        raise ValueError("scope identifiers must be exact values; wildcards are not supported")
     return {"provider": provider, "reference": reference, "scope": scope, "args": args}
 
 
