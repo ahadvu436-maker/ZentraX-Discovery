@@ -56,6 +56,16 @@ def migrated_database_and_runtime_role():
             "INSERT INTO tenants (id, name) VALUES (%s, %s), (%s, %s)",
             (TENANT_A, "Tenant A", TENANT_B, "Tenant B"),
         )
+        admin.execute(
+            """INSERT INTO users (id,email,display_name,identity_provider,identity_subject)
+               VALUES ('33333333-3333-4333-8333-333333333333',
+                       'user-a@example.test','User A','https://idp.example.test','subject-a')"""
+        )
+        admin.execute(
+            """INSERT INTO tenant_memberships (tenant_id,user_id,role)
+               VALUES (%s,'33333333-3333-4333-8333-333333333333','owner')""",
+            (TENANT_A,),
+        )
     yield
     # CI owns this ephemeral database; no customer data or credentials are used.
 
@@ -265,3 +275,37 @@ def test_postgres_durable_queue_has_atomic_leases_and_tenant_isolation(monkeypat
     # RLS must hide queue records when no tenant context is established.
     with psycopg.connect(RUNTIME_DSN) as conn:
         assert conn.execute("SELECT id FROM discovery_jobs").fetchall() == []
+
+
+
+def test_browser_sessions_are_tenant_scoped_and_revocable(monkeypatch):
+    monkeypatch.setenv("ZENTRAX_DATABASE_URL", RUNTIME_DSN)
+    session_id = "44444444-4444-4444-8444-444444444444"
+    user_id = "33333333-3333-4333-8333-333333333333"
+    expires = "2030-01-01T00:00:00+00:00"
+    with tenant_connection(TENANT_A) as conn:
+        conn.execute(
+            "INSERT INTO user_sessions (id,tenant_id,user_id,expires_at) VALUES (%s,%s,%s,%s)",
+            (session_id, TENANT_A, user_id, expires),
+        )
+        assert conn.execute(
+            "SELECT id FROM user_sessions WHERE id=%s", (session_id,)
+        ).fetchone() is not None
+    with tenant_connection(TENANT_B) as conn:
+        assert conn.execute(
+            "SELECT id FROM user_sessions WHERE id=%s", (session_id,)
+        ).fetchone() is None
+        assert conn.execute(
+            "UPDATE user_sessions SET revoked_at=now() WHERE id=%s", (session_id,)
+        ).rowcount == 0
+    with tenant_connection(TENANT_A) as conn:
+        conn.execute(
+            "UPDATE user_sessions SET revoked_at=now() WHERE id=%s", (session_id,)
+        )
+        assert conn.execute(
+            "SELECT revoked_at FROM user_sessions WHERE id=%s", (session_id,)
+        ).fetchone()["revoked_at"] is not None
+    with psycopg.connect(RUNTIME_DSN) as conn:
+        assert conn.execute(
+            "SELECT id FROM user_sessions WHERE id=%s", (session_id,)
+        ).fetchall() == []
