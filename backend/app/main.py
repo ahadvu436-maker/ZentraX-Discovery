@@ -57,12 +57,15 @@ async def lifespan(_: FastAPI):
 
 rate_limiter = FixedWindowRateLimiter(limit=int(os.getenv("ZENTRAX_RATE_LIMIT", "120")), window_seconds=60)
 
+from backend.app.auth.authorization_admin import router as authorization_admin_router
+
 app = FastAPI(
     title="ZentraX Discovery API",
     version="0.1.0",
     description="Read-only infrastructure inventory and resilience gap assessment. Demo data only; customer connectors require explicit authorization.",
     lifespan=lifespan,
 )
+app.include_router(authorization_admin_router)
 
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
