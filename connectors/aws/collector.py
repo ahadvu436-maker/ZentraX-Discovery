@@ -107,6 +107,7 @@ class AwsDiscoveryCollector:
             ("ec2_security_groups", self._collect_security_groups),
             ("ec2_volumes", self._collect_volumes),
             ("rds", self._collect_rds),
+            ("backup", self._collect_backup),
         )
         for service, collector in collectors:
             try:
@@ -234,3 +235,58 @@ class AwsDiscoveryCollector:
                     },
                     "evidence_source": "rds.describe_db_instances",
                 })
+
+
+    def _collect_backup(self, region: str, assets: list[dict[str, Any]]) -> None:
+        """Collect AWS Backup plans, vaults and recovery-point metadata."""
+        client = self.session.client("backup", region_name=region)
+        for page in client.get_paginator("list_backup_plans").paginate():
+            for plan in page.get("BackupPlansList", []):
+                plan_id = plan.get("BackupPlanId", "")
+                assets.append({
+                    "provider": "aws", "asset_type": "backup_plan",
+                    "resource_id": plan.get("BackupPlanArn", plan_id),
+                    "name": plan.get("BackupPlanName", plan_id), "region": region,
+                    "observed": {
+                        "creation_date": str(plan.get("CreationDate", "")),
+                        "last_execution_date": str(plan.get("LastExecutionDate", "")),
+                        "backup_plan_id": plan_id,
+                    },
+                    "evidence_source": "backup.list_backup_plans",
+                })
+        vault_names: list[str] = []
+        for page in client.get_paginator("list_backup_vaults").paginate():
+            for vault in page.get("BackupVaultList", []):
+                name = vault.get("BackupVaultName", "")
+                vault_names.append(name)
+                assets.append({
+                    "provider": "aws", "asset_type": "backup_vault",
+                    "resource_id": vault.get("BackupVaultArn", name),
+                    "name": name, "region": region,
+                    "observed": {
+                        "number_of_recovery_points": vault.get("NumberOfRecoveryPoints"),
+                        "encryption_key_arn": vault.get("EncryptionKeyArn"),
+                        "locked": vault.get("Locked"),
+                    },
+                    "evidence_source": "backup.list_backup_vaults",
+                })
+        for vault_name in vault_names:
+            for page in client.get_paginator("list_recovery_points_by_backup_vault").paginate(
+                BackupVaultName=vault_name
+            ):
+                for point in page.get("RecoveryPoints", []):
+                    point_arn = point.get("RecoveryPointArn", "")
+                    assets.append({
+                        "provider": "aws", "asset_type": "backup_recovery_point",
+                        "resource_id": point_arn, "name": point_arn.rsplit(":", 1)[-1],
+                        "region": region,
+                        "observed": {
+                            "status": point.get("Status"),
+                            "creation_date": str(point.get("CreationDate", "")),
+                            "completion_date": str(point.get("CompletionDate", "")),
+                            "backup_size_bytes": point.get("BackupSizeInBytes"),
+                            "source_resource_arn": point.get("ResourceArn"),
+                            "is_encrypted": point.get("IsEncrypted"),
+                        },
+                        "evidence_source": "backup.list_recovery_points_by_backup_vault",
+                    })
