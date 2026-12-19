@@ -111,3 +111,87 @@ immutable backup or independent timestamp attestation.
   production deployment.
 - The broader application still has demo/SQLite paths. This PostgreSQL cloud
   discovery path is opt-in and does not mean the whole platform is production-ready.
+
+
+## External immutable audit anchoring (AWS S3 Object Lock)
+
+External anchoring is an opt-in second trust boundary. A tenant-scoped one-shot worker
+verifies the complete PostgreSQL audit chain, reads its current head, and writes a
+small signed-by-hash JSON checkpoint to a dedicated S3 bucket. The checkpoint
+contains the tenant UUID, highest event ID, event hash, previous hash, event
+timestamp, anchor timestamp, and retention deadline. It does not export full audit
+event content or customer cloud inventory.
+
+### Bucket and key setup (operator action required)
+
+Create a dedicated S3 bucket with **Object Lock enabled at bucket creation** and
+versioning enabled. Choose the AWS region and customer retention period before
+creating the bucket. Object Lock COMPLIANCE retention is intentionally difficult
+to reverse; objects cannot be overwritten or deleted before the retention deadline,
+including by the account root user. Test the policy in a non-production bucket
+first and obtain legal/compliance approval for the retention period.
+
+Use a dedicated KMS customer-managed key. Configure the ZentraX workload identity
+with least-privilege access limited to the exact bucket prefix and KMS key:
+- `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration` on the bucket.
+- `s3:PutObject` and `s3:PutObjectRetention` on
+  `arn:aws:s3:::BUCKET/zentrax-audit/v1/*`.
+- `s3:GetObject` and `s3:GetObjectVersion` on the same prefix for verification.
+- `kms:GenerateDataKey` and `kms:Decrypt` on the dedicated KMS key, with a
+  compatible key policy.
+
+The application checks that bucket versioning and Object Lock are enabled before
+writing. It explicitly requests SSE-KMS encryption, COMPLIANCE mode, and a
+retention deadline. It fails closed if these controls are unavailable. The code
+does not create buckets, change bucket policies, configure lifecycle rules, or
+weaken existing retention settings.
+
+Configure:
+- `ZENTRAX_AUDIT_ANCHOR_BUCKET`: dedicated Object Lock bucket name.
+- `AWS_REGION` (or `AWS_DEFAULT_REGION`): bucket region.
+- `ZENTRAX_AUDIT_ANCHOR_KMS_KEY_ID`: customer-managed KMS key ID or ARN.
+- `ZENTRAX_AUDIT_ANCHOR_RETENTION_DAYS`: integer from 1 to 36500; default 365.
+- `ZENTRAX_POSTGRES_DSN`: non-superuser tenant-scoped PostgreSQL connection.
+
+Apply migration `005_audit_external_anchors.sql`. Grant the runtime role SELECT and
+INSERT on `audit_external_anchors`; do not grant UPDATE or DELETE. Use AWS workload
+identity (for example, an ECS task role, EKS IRSA, or EC2 instance profile); do not
+store long-lived AWS access keys in application configuration.
+
+### Run and verify
+
+Run one isolated worker invocation per tenant, scheduled externally (for example,
+by a tenant-specific deployment job or scheduler):
+
+```bash
+ZENTRAX_WORKER_TENANT_ID=<tenant-uuid> python -m backend.app.audit_anchor_worker
+```
+
+The worker is one-shot and does not enumerate tenants. It verifies the chain before
+anchoring and refuses to upload if verification fails. Deterministic object keys
+make retries recoverable if the S3 upload succeeds but PostgreSQL metadata writing
+fails. The PostgreSQL anchor registry stores the exact S3 version ID and retention
+deadline.
+
+Tenant-authenticated endpoints (requires `audit:read`):
+- `GET /api/v1/cloud-discovery/audit/anchors?limit=50`
+- `GET /api/v1/cloud-discovery/audit/anchors/verify`
+
+The verification endpoint checks the latest recorded S3 object version, its
+COMPLIANCE retention, object digest metadata, tenant identity, event ID, and event
+hash against PostgreSQL. It does not yet perform scheduled reconciliation of every
+historical anchor or automatically alert on missed anchoring intervals.
+
+### Security and operational boundaries
+
+External S3 Object Lock makes previously written checkpoints independently
+retained outside the PostgreSQL database. It does not make the application, AWS
+account, KMS key, or workload identity invulnerable. Separate AWS-account
+administration, KMS key governance, monitoring, recovery tests, and retention
+oversight are still required. If the S3 bucket or KMS key is unavailable, anchoring
+fails and must be retried; normal scan jobs are not blocked by this optional
+anchoring worker.
+
+CI uses mocked S3 clients and a real PostgreSQL 16 service to test registry RLS.
+It does not contact a live AWS account, create a real Object Lock bucket, validate
+customer IAM policies, or prove production retention configuration.
