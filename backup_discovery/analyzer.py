@@ -11,7 +11,7 @@ def analyze_backup_assets(assets: Iterable[dict[str, Any]]) -> dict[str, Any]:
     for item in backups:
         asset_id = str(item.get("id") or item.get("resource_id") or item.get("name") or "unknown")
         metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else item
-        if item.get("category") == "backup" or "plan" in str(item.get("type", "")).lower():
+        if str(item.get("category", "")).lower() in {"backup_plan", "backup-plan"} or "plan" in str(item.get("type", "")).lower():
             if not any(metadata.get(key) for key in ("schedule", "frequency", "backup_frequency", "rule")):
                 findings.append({"asset_id": asset_id, "severity": "medium", "code": "BACKUP_SCHEDULE_NOT_EVIDENCED", "evidence": {"checked_fields": ["schedule", "frequency", "backup_frequency", "rule"]}, "message": "No backup schedule evidence was found in the collected metadata."})
         if metadata.get("encrypted") is False or (metadata.get("encryption_key") is None and metadata.get("kms_key_id") is None and metadata.get("encryption") is False):
