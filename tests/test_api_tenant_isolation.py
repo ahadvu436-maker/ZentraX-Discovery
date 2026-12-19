@@ -81,6 +81,12 @@ def test_two_tenants_are_isolated_across_all_scan_resources(monkeypatch, tmp_pat
         assert "record_type,id,name_or_title" in own_csv.text
         assert foreign_csv.status_code == 404
 
+        own_pdf = client.get(f"/api/v1/scans/{scan_a}/report.pdf", headers=headers_a)
+        foreign_pdf = client.get(f"/api/v1/scans/{scan_a}/report.pdf", headers=headers_b)
+        assert own_pdf.status_code == 200
+        assert own_pdf.content.startswith(b"%PDF")
+        assert foreign_pdf.status_code == 404
+
         # Both audit streams must contain exactly their own scan creation event.
         audit_a = client.get("/api/v1/audit", headers=headers_a)
         audit_b = client.get("/api/v1/audit", headers=headers_b)
