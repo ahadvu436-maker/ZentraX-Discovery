@@ -31,23 +31,27 @@ CREATE TABLE IF NOT EXISTS cloud_connections (
   credential_reference TEXT NOT NULL,
   enabled BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id, provider, external_scope)
+  UNIQUE (tenant_id, provider, external_scope),
+  UNIQUE (tenant_id, id)
 );
 CREATE TABLE IF NOT EXISTS scans (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  connection_id UUID REFERENCES cloud_connections(id) ON DELETE SET NULL,
+  connection_id UUID,
   status TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','partial','failed','cancelled')),
   authorization_reference TEXT NOT NULL,
   scope JSONB NOT NULL,
   started_at TIMESTAMPTZ,
   completed_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, connection_id)
+    REFERENCES cloud_connections(tenant_id, id)
 );
 CREATE TABLE IF NOT EXISTS assets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  scan_id UUID NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+  scan_id UUID NOT NULL,
   provider TEXT NOT NULL,
   external_id TEXT NOT NULL,
   asset_type TEXT NOT NULL,
@@ -55,28 +59,41 @@ CREATE TABLE IF NOT EXISTS assets (
   region TEXT,
   evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
   discovered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id, scan_id, provider, external_id)
+  UNIQUE (tenant_id, scan_id, provider, external_id),
+  UNIQUE (tenant_id, scan_id, id),
+  FOREIGN KEY (tenant_id, scan_id)
+    REFERENCES scans(tenant_id, id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS dependencies (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  scan_id UUID NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
-  source_asset_id UUID NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
-  target_asset_id UUID NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  scan_id UUID NOT NULL,
+  source_asset_id UUID NOT NULL,
+  target_asset_id UUID NOT NULL,
   relation TEXT NOT NULL,
   evidence JSONB NOT NULL,
-  UNIQUE (tenant_id, scan_id, source_asset_id, target_asset_id, relation)
+  UNIQUE (tenant_id, scan_id, source_asset_id, target_asset_id, relation),
+  FOREIGN KEY (tenant_id, scan_id)
+    REFERENCES scans(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, scan_id, source_asset_id)
+    REFERENCES assets(tenant_id, scan_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, scan_id, target_asset_id)
+    REFERENCES assets(tenant_id, scan_id, id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS findings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  scan_id UUID NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
-  asset_id UUID REFERENCES assets(id) ON DELETE SET NULL,
+  scan_id UUID NOT NULL,
+  asset_id UUID,
   severity TEXT NOT NULL CHECK (severity IN ('critical','high','medium','low','info')),
   code TEXT NOT NULL,
   message TEXT NOT NULL,
   evidence JSONB NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id, scan_id)
+    REFERENCES scans(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, scan_id, asset_id)
+    REFERENCES assets(tenant_id, scan_id, id)
 );
 CREATE TABLE IF NOT EXISTS audit_events (
   id BIGSERIAL PRIMARY KEY,
