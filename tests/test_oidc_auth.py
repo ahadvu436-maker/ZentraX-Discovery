@@ -43,3 +43,12 @@ def test_http_issuer_is_rejected():
     with pytest.raises(OIDCAuthenticationError):
         verify_oidc_token("signed.jwt",jwks_client=FakeJwks(),
           issuer="http://identity.example.com",audience="zentrax-discovery")
+
+
+def test_single_otp_factor_is_not_accepted_as_mfa(monkeypatch):
+    claims=base_claims()
+    claims["amr"]=["otp"]
+    monkeypatch.setattr(jwt,"decode",lambda *a,**k: claims)
+    with pytest.raises(OIDCAuthenticationError):
+        verify_oidc_token("signed.jwt",jwks_client=FakeJwks(),
+          issuer="https://identity.example.com",audience="zentrax-discovery")
