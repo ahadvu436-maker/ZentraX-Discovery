@@ -1,0 +1,156 @@
+"""Tenant-scoped PostgreSQL queue for durable cloud discovery jobs."""
+from __future__ import annotations
+
+import json
+import os
+from typing import Any, Callable
+from uuid import UUID, uuid4
+
+
+class PostgresCloudJobStoreError(RuntimeError):
+    """Raised when durable job storage is unavailable."""
+
+
+class PostgresCloudJobRepository:
+    def __init__(self, *, dsn: str | None = None,
+                 connect_factory: Callable[..., Any] | None = None) -> None:
+        self._dsn = dsn if dsn is not None else os.getenv("ZENTRAX_POSTGRES_DSN")
+        self._connect_factory = connect_factory
+
+    def _connect(self):
+        if self._connect_factory is not None:
+            return self._connect_factory(self._dsn)
+        if not self._dsn:
+            raise PostgresCloudJobStoreError("ZENTRAX_POSTGRES_DSN is required.")
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise PostgresCloudJobStoreError("PostgreSQL support is not installed.") from exc
+        return psycopg.connect(self._dsn)
+
+    @staticmethod
+    def _tenant_id(value: str) -> str:
+        try:
+            return str(UUID(value))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Tenant ID must be a UUID.") from exc
+
+    @staticmethod
+    def _set_tenant(cursor: Any, tenant_id: str) -> None:
+        cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+
+    def enqueue(self, *, tenant_id: str, scan_id: str, grant_id: str,
+                provider: str, scope: dict[str, Any], max_attempts: int = 3) -> dict[str, Any]:
+        tenant_id = self._tenant_id(tenant_id)
+        scan_id = str(UUID(scan_id))
+        job_id = str(uuid4())
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """INSERT INTO cloud_discovery_jobs
+                    (id, tenant_id, scan_id, grant_id, provider, scope, status, max_attempts)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, 'queued', %s)""",
+                    (job_id, tenant_id, scan_id, grant_id, provider,
+                     json.dumps(scope, sort_keys=True), max_attempts),
+                )
+        return {"job_id": job_id, "scan_id": scan_id, "status": "queued"}
+
+    def claim_next(self, *, tenant_id: str, worker_id: str) -> dict[str, Any] | None:
+        """Claim one ready job for this tenant; concurrent workers use SKIP LOCKED."""
+        tenant_id = self._tenant_id(tenant_id)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """SELECT id, scan_id, grant_id, provider, scope, attempts, max_attempts
+                    FROM cloud_discovery_jobs
+                    WHERE tenant_id=%s AND status='queued' AND available_at <= now()
+                    ORDER BY created_at
+                    FOR UPDATE SKIP LOCKED LIMIT 1""",
+                    (tenant_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    return None
+                cur.execute(
+                    """UPDATE cloud_discovery_jobs
+                    SET status='running', attempts=attempts+1, locked_at=now(),
+                        worker_id=%s, updated_at=now()
+                    WHERE tenant_id=%s AND id=%s""",
+                    (worker_id, tenant_id, row[0]),
+                )
+                cur.execute(
+                    "UPDATE scans SET status='running', started_at=COALESCE(started_at, now()) "
+                    "WHERE tenant_id=%s AND id=%s AND status IN ('queued','running')",
+                    (tenant_id, row[1]),
+                )
+        scope = row[4] if isinstance(row[4], dict) else json.loads(row[4])
+        return {"job_id": str(row[0]), "scan_id": str(row[1]), "grant_id": row[2],
+                "provider": row[3], "scope": scope, "attempts": row[5] + 1,
+                "max_attempts": row[6]}
+
+    def get(self, *, tenant_id: str, job_id: str) -> dict[str, Any] | None:
+        tenant_id = self._tenant_id(tenant_id)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """SELECT id, scan_id, status, attempts, max_attempts, last_error,
+                    created_at, updated_at, completed_at
+                    FROM cloud_discovery_jobs WHERE tenant_id=%s AND id=%s""",
+                    (tenant_id, str(UUID(job_id))),
+                )
+                row = cur.fetchone()
+        if row is None:
+            return None
+        return {"job_id": str(row[0]), "scan_id": str(row[1]), "status": row[2],
+                "attempts": row[3], "max_attempts": row[4], "last_error": row[5],
+                "created_at": row[6].isoformat(), "updated_at": row[7].isoformat(),
+                "completed_at": row[8].isoformat() if row[8] else None}
+
+    def complete(self, *, tenant_id: str, job_id: str, scan_id: str, status: str) -> None:
+        tenant_id = self._tenant_id(tenant_id)
+        if status not in {"succeeded", "partial"}:
+            raise ValueError("Completion status must be succeeded or partial.")
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """UPDATE cloud_discovery_jobs SET status=%s, updated_at=now(),
+                    completed_at=now(), locked_at=NULL, worker_id=NULL, last_error=NULL
+                    WHERE tenant_id=%s AND id=%s AND scan_id=%s AND status='running'""",
+                    (status, tenant_id, str(UUID(job_id)), str(UUID(scan_id))),
+                )
+                if cur.rowcount != 1:
+                    raise PostgresCloudJobStoreError("Job state changed before completion.")
+                cur.execute(
+                    "UPDATE scans SET status=%s, completed_at=now() "
+                    "WHERE tenant_id=%s AND id=%s AND status='running'",
+                    (status, tenant_id, str(UUID(scan_id))),
+                )
+
+    def fail(self, *, tenant_id: str, job_id: str, scan_id: str,
+             error_code: str, retry: bool) -> None:
+        tenant_id = self._tenant_id(tenant_id)
+        safe_error = error_code[:120]
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """UPDATE cloud_discovery_jobs
+                    SET status=%s, available_at=now() + interval '30 seconds',
+                        locked_at=NULL, worker_id=NULL, last_error=%s, updated_at=now(),
+                        completed_at=CASE WHEN %s THEN NULL ELSE now() END
+                    WHERE tenant_id=%s AND id=%s AND scan_id=%s AND status='running'""",
+                    ("queued" if retry else "failed", safe_error, retry, tenant_id,
+                     str(UUID(job_id)), str(UUID(scan_id))),
+                )
+                if cur.rowcount != 1:
+                    raise PostgresCloudJobStoreError("Job state changed before failure update.")
+                cur.execute(
+                    "UPDATE scans SET status=%s, completed_at=%s "
+                    "WHERE tenant_id=%s AND id=%s AND status='running'",
+                    ("queued" if retry else "failed", None if retry else __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                     tenant_id, str(UUID(scan_id))),
+                )
