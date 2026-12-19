@@ -39,6 +39,14 @@ if [[ "$target_db" == "$source_db" ]]; then
   echo "Target database matches the source database; restore must use a separate database." >&2
   exit 2
 fi
+target_major="$(psql "$ZENTRAX_RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_setting(''server_version_num'')::int / 10000')"
+restore_version="$(pg_restore --version)"
+restore_major="$(printf '%s' "$restore_version" | sed -E 's/.* ([0-9]+)(\\..*)?$/\\1/')"
+source_major="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_server_major"])' "$backup_path.manifest.json")"
+if [[ "$target_major" != "$source_major" || "$restore_major" != "$target_major" ]]; then
+  echo "Restore requires matching PostgreSQL major versions (source=$source_major, target=$target_major, pg_restore=$restore_major)." >&2
+  exit 2
+fi
 object_count="$(psql "$ZENTRAX_RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "
   SELECT count(*) FROM pg_class c
   JOIN pg_namespace n ON n.oid=c.relnamespace
