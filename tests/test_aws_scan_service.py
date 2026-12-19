@@ -8,7 +8,10 @@ class EmptyPaginator:
 
 class FakeClient:
     def get_paginator(self, operation):
-        assert operation in {"describe_instances", "describe_db_instances"}
+        assert operation in {
+            "describe_instances", "describe_vpcs", "describe_subnets",
+            "describe_security_groups", "describe_volumes", "describe_db_instances",
+        }
         return EmptyPaginator()
 
     def list_buckets(self):
