@@ -138,7 +138,7 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
 
     jobs.fail(
         tenant_id=tenant_a, job_id=queued["job_id"], scan_id=queued["scan_id"],
-        error_code="integration_retry", retry=True,
+        error_code="integration_retry", retry=True, worker_id="integration-worker-a",
     )
     retry_state = jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])
     assert retry_state["status"] == "queued"
