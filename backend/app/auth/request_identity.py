@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import HTTPException, Request
+from fastapi import Header, HTTPException, Request
 
 from backend.app.auth.browser_oidc import SESSION_COOKIE, _active_session
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
@@ -47,3 +47,10 @@ def resolve_request_identity(request: Request, api_key: str | None) -> dict[str,
     if not isinstance(role, str):
         raise HTTPException(status_code=503, detail="Role configuration is invalid")
     return {"tenant_id": tenant_id, "role": role, "auth_type": "service_api_key"}
+
+
+def get_request_identity(
+    request: Request, x_api_key: str | None = Header(default=None),
+) -> dict[str, str]:
+    """FastAPI-cached dependency shared by tenant and permission checks."""
+    return resolve_request_identity(request, x_api_key)
