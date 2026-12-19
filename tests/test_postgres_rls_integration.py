@@ -47,7 +47,7 @@ def migrated_database_and_runtime_role():
         admin.execute("GRANT USAGE ON SCHEMA public TO zentrax_test_runtime")
         admin.execute(
             "GRANT SELECT, INSERT, UPDATE, DELETE ON "
-            "cloud_connections, scans, assets, dependencies, findings, audit_events, discovery_jobs "
+            "cloud_connections, scans, assets, dependencies, findings, audit_events, discovery_jobs, user_sessions "
             "TO zentrax_test_runtime"
         )
         admin.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zentrax_test_runtime")
