@@ -103,6 +103,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(authorization_admin_router)
+app.include_router(browser_oidc_router)
 
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
