@@ -23,9 +23,17 @@ class GcpScope:
         if not self.project_ids or len(self.project_ids) > 100:
             raise ValueError("Provide between 1 and 100 explicitly authorized GCP projects.")
         for project in self.project_ids:
-            if (not isinstance(project, str) or not project or len(project) > 30
-                    or not project[0].islower()
-                    or not all(ch.islower() or ch.isdigit() or ch == "-" for ch in project)):
+            # Google Cloud project IDs are 6-30 chars, start with a lowercase
+            # letter, contain only lowercase letters/digits/hyphens, and end
+            # with a letter or digit. Validate before making any API request.
+            if (
+                not isinstance(project, str)
+                or not 6 <= len(project) <= 30
+                or not ("a" <= project[0] <= "z")
+                or not ("a" <= project[-1] <= "z" or "0" <= project[-1] <= "9")
+                or any(not ("a" <= ch <= "z" or "0" <= ch <= "9" or ch == "-")
+                       for ch in project)
+            ):
                 raise ValueError("Invalid GCP project ID in authorized scope.")
         if len(set(self.project_ids)) != len(self.project_ids):
             raise ValueError("Duplicate GCP project IDs are not allowed.")
