@@ -107,7 +107,7 @@ jobs:
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM tenants')" = "2"
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM scans')" -ge 1
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM audit_events')" -ge 1
-          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM audit_external_anchors')" = "0"
+          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM audit_external_anchors')" = "1"
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_class WHERE relname='assets' AND relrowsecurity AND relforcerowsecurity")" = "1"
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_trigger WHERE tgname='audit_events_no_update' AND NOT tgisinternal")" = "1"
           echo "Backup checksum, archive integrity, restored tenant data, RLS flags, and append-only trigger verified."
