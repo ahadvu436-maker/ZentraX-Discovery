@@ -98,7 +98,7 @@ def assert_runtime_role_is_not_superuser(conn: Connection) -> None:
                    JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE n.nspname = current_schema()
                      AND c.relname IN
-                       ('cloud_connections','authorization_records','scans','assets','dependencies','findings','audit_events','discovery_jobs','user_sessions')
+                       ('cloud_connections','authorization_records','scans','assets','dependencies','findings','audit_events','discovery_jobs','tenant_memberships','user_sessions')
                      AND c.relowner = r.oid
                ) AS owns_protected_tables
         FROM pg_roles r WHERE r.rolname = current_user
