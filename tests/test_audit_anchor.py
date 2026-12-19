@@ -125,6 +125,7 @@ def test_external_anchor_verification_detects_hash_mismatch():
     store.payload = {"tenant_id": TENANT, "through_event_id": 7, "event_hash": "c" * 64}
     result = verify_latest_external_anchor(
         tenant_id=TENANT, anchor_repository=repo, object_store=store,
+        audit_repository=FakeAuditRepository(),
     )
     assert result["valid"] is False
     assert result["reason"] == "external_anchor_mismatch"
