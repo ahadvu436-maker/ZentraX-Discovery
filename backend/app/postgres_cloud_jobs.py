@@ -148,7 +148,7 @@ class PostgresCloudJobRepository:
                 "created_at": row[6].isoformat(), "updated_at": row[7].isoformat(),
                 "completed_at": row[8].isoformat() if row[8] else None}
 
-    def complete(self, *, tenant_id: str, job_id: str, scan_id: str, status: str) -> None:
+    def complete(self, *, tenant_id: str, job_id: str, scan_id: str, status: str, worker_id: str) -> None:
         tenant_id = self._tenant_id(tenant_id)
         if status not in {"succeeded", "partial"}:
             raise ValueError("Completion status must be succeeded or partial.")
@@ -170,7 +170,7 @@ class PostgresCloudJobRepository:
                 )
 
     def fail(self, *, tenant_id: str, job_id: str, scan_id: str,
-             error_code: str, retry: bool) -> None:
+             error_code: str, retry: bool, worker_id: str) -> None:
         tenant_id = self._tenant_id(tenant_id)
         safe_error = error_code[:120]
         with self._connect() as conn:
