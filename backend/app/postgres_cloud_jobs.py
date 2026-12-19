@@ -92,8 +92,8 @@ class PostgresCloudJobRepository:
                     """SELECT id, scan_id, grant_id, provider, scope, attempts, max_attempts
                     FROM cloud_discovery_jobs
                     WHERE tenant_id=%s AND status='queued' AND available_at <= now()
-                    ORDER BY created_at
-                    FOR UPDATE SKIP LOCKED LIMIT 1""",
+                    ORDER BY created_at LIMIT 1
+                    FOR UPDATE SKIP LOCKED""",
                     (tenant_id,),
                 )
                 row = cur.fetchone()
@@ -115,6 +115,19 @@ class PostgresCloudJobRepository:
         return {"job_id": str(row[0]), "scan_id": str(row[1]), "grant_id": row[2],
                 "provider": row[3], "scope": scope, "attempts": row[5] + 1,
                 "max_attempts": row[6]}
+
+    def renew_lease(self, *, tenant_id: str, job_id: str, worker_id: str) -> bool:
+        tenant_id = self._tenant_id(tenant_id)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """UPDATE cloud_discovery_jobs
+                    SET locked_at=now(), updated_at=now()
+                    WHERE tenant_id=%s AND id=%s AND worker_id=%s AND status='running'""",
+                    (tenant_id, str(UUID(job_id)), worker_id),
+                )
+                return cur.rowcount == 1
 
     def get(self, *, tenant_id: str, job_id: str) -> dict[str, Any] | None:
         tenant_id = self._tenant_id(tenant_id)
