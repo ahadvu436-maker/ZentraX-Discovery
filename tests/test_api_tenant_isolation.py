@@ -10,69 +10,69 @@ def _hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def test_tenants_cannot_access_each_others_scans_assets_findings_or_audit(
-    monkeypatch, tmp_path
-):
-    tenant_a_key = "tenant-a-test-secret"
-    tenant_b_key = "tenant-b-test-secret"
-    mapping = {
-        _hash(tenant_a_key): "tenant-a",
-        _hash(tenant_b_key): "tenant-b",
-    }
+def test_two_tenants_are_isolated_across_all_scan_resources(monkeypatch, tmp_path):
+    key_a = "tenant-a-test-secret"
+    key_b = "tenant-b-test-secret"
+    mapping = {_hash(key_a): "tenant-a", _hash(key_b): "tenant-b"}
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps(mapping))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "tenant-isolation.db")
 
+    headers_a = {"X-API-Key": key_a}
+    headers_b = {"X-API-Key": key_b}
+
     with TestClient(main.app) as client:
-        response_a = client.post(
+        created_a = client.post(
             "/api/v1/scans",
-            headers={"X-API-Key": tenant_a_key},
-            json={
-                "authorization_reference": "TEST-AUTH-A",
-                "scope": ["demo-account-a"],
-            },
+            headers=headers_a,
+            json={"authorization_reference": "AUTH-A-001", "scope": ["demo-account-a"]},
         )
-        response_b = client.post(
+        created_b = client.post(
             "/api/v1/scans",
-            headers={"X-API-Key": tenant_b_key},
-            json={
-                "authorization_reference": "TEST-AUTH-B",
-                "scope": ["demo-account-b"],
-            },
+            headers=headers_b,
+            json={"authorization_reference": "AUTH-B-001", "scope": ["demo-account-b"]},
         )
+        assert created_a.status_code == 200
+        assert created_b.status_code == 200
+        scan_a = created_a.json()["scan_id"]
+        scan_b = created_b.json()["scan_id"]
+        assert scan_a != scan_b
 
-        assert response_a.status_code == 200
-        assert response_b.status_code == 200
-        scan_a = response_a.json()["scan_id"]
-        scan_b = response_b.json()["scan_id"]
-
-        # Each tenant sees only its own scan in collection listings.
-        scans_a = client.get("/api/v1/scans", headers={"X-API-Key": tenant_a_key})
-        scans_b = client.get("/api/v1/scans", headers={"X-API-Key": tenant_b_key})
+        # Collection and individual scan reads are tenant-scoped.
+        scans_a = client.get("/api/v1/scans", headers=headers_a)
+        scans_b = client.get("/api/v1/scans", headers=headers_b)
+        assert scans_a.status_code == scans_b.status_code == 200
         assert [item["scan_id"] for item in scans_a.json()] == [scan_a]
         assert [item["scan_id"] for item in scans_b.json()] == [scan_b]
+        assert client.get(f"/api/v1/scans/{scan_b}", headers=headers_a).status_code == 404
+        assert client.get(f"/api/v1/scans/{scan_a}", headers=headers_b).status_code == 404
 
-        # A tenant cannot read another tenant's scan or its report.
-        assert client.get(
-            f"/api/v1/scans/{scan_a}", headers={"X-API-Key": tenant_b_key}
-        ).status_code == 404
-        assert client.get(
-            f"/api/v1/scans/{scan_a}/report", headers={"X-API-Key": tenant_b_key}
-        ).status_code == 404
-
-        # Child resources are tenant-filtered and disclose no rows cross-tenant.
+        # Owners can read populated child resources; non-owners receive 404,
+        # not an ambiguous empty response that could hide an authorization bug.
         for resource in ("assets", "dependencies", "findings"):
-            result = client.get(
-                f"/api/v1/scans/{scan_a}/{resource}",
-                headers={"X-API-Key": tenant_b_key},
-            )
-            assert result.status_code == 200
-            assert result.json() == []
+            own_a = client.get(f"/api/v1/scans/{scan_a}/{resource}", headers=headers_a)
+            own_b = client.get(f"/api/v1/scans/{scan_b}/{resource}", headers=headers_b)
+            foreign_a = client.get(f"/api/v1/scans/{scan_a}/{resource}", headers=headers_b)
+            foreign_b = client.get(f"/api/v1/scans/{scan_b}/{resource}", headers=headers_a)
+            assert own_a.status_code == own_b.status_code == 200
+            assert own_a.json(), f"tenant A's {resource} should contain demo rows"
+            assert own_b.json(), f"tenant B's {resource} should contain demo rows"
+            assert foreign_a.status_code == foreign_b.status_code == 404
+            assert "tenant-a" not in json.dumps(own_b.json())
+            assert "tenant-b" not in json.dumps(own_a.json())
 
-        # Audit records are also isolated by tenant.
-        audit_a = client.get("/api/v1/audit", headers={"X-API-Key": tenant_a_key})
-        audit_b = client.get("/api/v1/audit", headers={"X-API-Key": tenant_b_key})
-        assert all(item["resource_id"] == scan_a for item in audit_a.json())
-        assert all(item["resource_id"] == scan_b for item in audit_b.json())
+        # Reports must be inaccessible across tenant boundaries.
+        assert client.get(f"/api/v1/scans/{scan_a}/report", headers=headers_b).status_code == 404
+        assert client.get(f"/api/v1/scans/{scan_b}/report", headers=headers_a).status_code == 404
+        assert client.get(f"/api/v1/scans/{scan_a}/report", headers=headers_a).status_code == 200
+        assert client.get(f"/api/v1/scans/{scan_b}/report", headers=headers_b).status_code == 200
+
+        # Both audit streams must contain exactly their own scan creation event.
+        audit_a = client.get("/api/v1/audit", headers=headers_a)
+        audit_b = client.get("/api/v1/audit", headers=headers_b)
+        assert audit_a.status_code == audit_b.status_code == 200
+        assert len(audit_a.json()) == len(audit_b.json()) == 1
+        assert [event["resource_id"] for event in audit_a.json()] == [scan_a]
+        assert [event["resource_id"] for event in audit_b.json()] == [scan_b]
 
 
 def test_api_rejects_requests_without_a_valid_tenant_key(monkeypatch, tmp_path):
@@ -83,5 +83,7 @@ def test_api_rejects_requests_without_a_valid_tenant_key(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "unauthorized.db")
 
     with TestClient(main.app) as client:
-        response = client.get("/api/v1/scans")
-        assert response.status_code == 401
+        assert client.get("/api/v1/scans").status_code == 401
+        assert client.get(
+            "/api/v1/scans", headers={"X-API-Key": "wrong-secret"}
+        ).status_code == 401
