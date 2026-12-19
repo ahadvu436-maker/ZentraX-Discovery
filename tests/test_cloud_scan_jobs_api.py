@@ -54,3 +54,19 @@ def test_job_status_is_tenant_scoped_and_hides_non_scan_jobs(monkeypatch):
             "22222222-2222-4222-8222-222222222222", tenant_id=TENANT, _=None,
         )
     assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize("endpoint", [
+    main.enqueue_authorized_cloud_scan,
+    main.create_authorized_cloud_scan,
+])
+def test_cloud_scan_api_rejects_wildcard_scope_before_execution(monkeypatch, endpoint):
+    monkeypatch.setattr(main, "use_postgres", lambda: True)
+    payload = main.CloudScanRequest(
+        authorization_reference="CHANGE-123", provider="gcp",
+        project_ids=["project-*"],
+    )
+    with pytest.raises(HTTPException) as error:
+        endpoint(payload, tenant_id=TENANT, _=None)
+    assert error.value.status_code == 422
+    assert "wildcards" in error.value.detail
