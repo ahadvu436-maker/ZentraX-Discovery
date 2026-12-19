@@ -1,0 +1,333 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import {
+  Activity, AlertTriangle, ArrowDownToLine, ArrowRight, Boxes, CheckCircle2,
+  ChevronDown, CircleHelp, Cloud, Database, FileBarChart2, GitBranch,
+  KeyRound, Layers3, LockKeyhole, Menu, RefreshCw, Search, Server,
+  Shield, ShieldCheck, SlidersHorizontal, Sparkles, X
+} from "lucide-react";
+import { Asset, downloadReport, Finding, request, Scan } from "./api";
+
+type Section = "overview" | "infrastructure" | "exposure" | "history" | "risk" | "dependencies" | "recovery" | "reports" | "audit";
+type Notice = { kind: "success" | "error" | "info"; message: string };
+
+const navigation: { id: Section; label: string; icon: typeof Activity; group: string }[] = [
+  { id: "overview", label: "Overview", icon: Activity, group: "WORKSPACE" },
+  { id: "infrastructure", label: "Infrastructure", icon: Server, group: "DISCOVERY" },
+  { id: "exposure", label: "Exposure intelligence", icon: Cloud, group: "DISCOVERY" },
+  { id: "history", label: "Historical exposure", icon: Layers3, group: "DISCOVERY" },
+  { id: "risk", label: "Risk assessment", icon: Shield, group: "ANALYSIS" },
+  { id: "dependencies", label: "Dependency map", icon: GitBranch, group: "ANALYSIS" },
+  { id: "recovery", label: "Backup & recovery", icon: Database, group: "ANALYSIS" },
+  { id: "reports", label: "Reports", icon: FileBarChart2, group: "GOVERNANCE" },
+  { id: "audit", label: "Audit log", icon: LockKeyhole, group: "GOVERNANCE" }
+];
+
+const sectionCopy: Record<Section, { title: string; description: string }> = {
+  overview: { title: "Security overview", description: "A consolidated view of the selected discovery assessment." },
+  infrastructure: { title: "Infrastructure discovery", description: "Review assets returned by the connected discovery API." },
+  exposure: { title: "Exposure intelligence", description: "Internet exposure observations are not yet connected to this workspace." },
+  history: { title: "Historical exposure", description: "Historical exposure evidence is not yet connected to this workspace." },
+  risk: { title: "Risk assessment", description: "Evidence-based risk analysis for the selected assessment." },
+  dependencies: { title: "Dependency mapping", description: "Understand service relationships and potential blast radius." },
+  recovery: { title: "Backup & recovery", description: "Review backup configuration evidence. No restore action is performed." },
+  reports: { title: "Assessment reports", description: "Export evidence from the selected assessment." },
+  audit: { title: "Audit trail", description: "Tenant-scoped events returned by the audit API." }
+};
+
+function formatDate(value?: string) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function severityClass(value: string) {
+  const normalized = value.toLowerCase();
+  return normalized === "critical" || normalized === "high" ? "severity-high" :
+    normalized === "medium" ? "severity-medium" : "severity-low";
+}
+
+export default function App() {
+  const [section, setSection] = useState<Section>("overview");
+  const [apiKey, setApiKey] = useState("");
+  const [apiBase, setApiBase] = useState(import.meta.env.VITE_API_BASE_URL ?? "");
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [scans, setScans] = useState<Scan[]>([]);
+  const [scanId, setScanId] = useState("");
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [findings, setFindings] = useState<Finding[]>([]);
+  const [analysis, setAnalysis] = useState<Record<string, unknown> | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [scope, setScope] = useState("demo-account-001");
+  const [authorization, setAuthorization] = useState("INTERNAL-DEMO-APPROVAL-001");
+  const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const activeScan = scans.find((scan) => scan.scan_id === scanId);
+  const page = sectionCopy[section];
+  const filteredAssets = useMemo(() => assets.filter((asset) =>
+    [asset.name, asset.type, asset.provider, asset.region ?? ""].join(" ").toLowerCase().includes(query.toLowerCase())
+  ), [assets, query]);
+
+  const loadScans = useCallback(async (key: string, base: string) => {
+    const rows = await request<Scan[]>("/api/v1/scans", key, {}, base);
+    setScans(rows);
+    if (rows.length) setScanId((current) => rows.some((item) => item.scan_id === current) ? current : rows[0].scan_id);
+    else { setScanId(""); setAssets([]); setFindings([]); setAnalysis(null); }
+  }, []);
+
+  const loadSelectedScan = useCallback(async (id: string, key = apiKey, base = apiBase) => {
+    if (!id || !key) return;
+    setLoading(true);
+    try {
+      const [assetRows, findingRows] = await Promise.all([
+        request<Asset[]>(`/api/v1/scans/${encodeURIComponent(id)}/assets`, key, {}, base),
+        request<Finding[]>(`/api/v1/scans/${encodeURIComponent(id)}/findings`, key, {}, base)
+      ]);
+      setAssets(assetRows);
+      setFindings(findingRows);
+      setNotice(null);
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Unable to load assessment." });
+    } finally { setLoading(false); }
+  }, [apiKey, apiBase]);
+
+  useEffect(() => {
+    if (connected && scanId) void loadSelectedScan(scanId);
+  }, [connected, scanId, loadSelectedScan]);
+
+  async function connectApi(event: FormEvent) {
+    event.preventDefault();
+    if (!apiKey.trim()) { setNotice({ kind: "error", message: "Enter the tenant API key to connect." }); return; }
+    setConnecting(true);
+    try {
+      const health = await fetch(`${apiBase.replace(/\/$/, "")}/health`);
+      if (!health.ok) throw new Error(`API health check failed (${health.status}).`);
+      await loadScans(apiKey, apiBase);
+      setConnected(true);
+      setNotice({ kind: "success", message: "API connected. Data shown is limited to the authenticated tenant." });
+    } catch (error) {
+      setConnected(false);
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Connection failed." });
+    } finally { setConnecting(false); }
+  }
+
+  async function refresh() {
+    if (!apiKey) return;
+    setLoading(true);
+    try { await loadScans(apiKey, apiBase); }
+    catch (error) { setNotice({ kind: "error", message: error instanceof Error ? error.message : "Refresh failed." }); }
+    finally { setLoading(false); }
+  }
+
+  async function createDemoScan(event: React.FormEvent) {
+    event.preventDefault();
+    setCreating(true);
+    try {
+      const result = await request<{ scan_id: string; notice: string }>("/api/v1/scans", apiKey, {
+        method: "POST",
+        body: JSON.stringify({
+          authorization_reference: authorization,
+          scope: scope.split(",").map((item) => item.trim()).filter(Boolean),
+          provider: "demo"
+        })
+      }, apiBase);
+      await loadScans(apiKey, apiBase);
+      setScanId(result.scan_id);
+      setNotice({ kind: "info", message: result.notice });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not create assessment." });
+    } finally { setCreating(false); }
+  }
+
+  async function loadAnalysis(kind: "risks" | "dependencies" | "backup") {
+    if (!scanId) return;
+    setLoading(true);
+    try {
+      const result = await request<Record<string, unknown>>(
+        `/api/v1/scans/${encodeURIComponent(scanId)}/analysis/${kind}`, apiKey, {}, apiBase
+      );
+      setAnalysis(result);
+      setNotice(null);
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Analysis request failed." });
+    } finally { setLoading(false); }
+  }
+
+  async function exportReport(format: "csv" | "pdf") {
+    try { await downloadReport(scanId, format, apiKey, apiBase); }
+    catch (error) { setNotice({ kind: "error", message: error instanceof Error ? error.message : "Export failed." }); }
+  }
+
+  function disconnect() {
+    setConnected(false); setApiKey(""); setScans([]); setScanId("");
+    setAssets([]); setFindings([]); setAnalysis(null);
+    setNotice({ kind: "info", message: "Disconnected. The API key was held in memory only and has been cleared." });
+  }
+
+  const highFindings = findings.filter((item) => ["critical", "high"].includes(item.severity.toLowerCase())).length;
+
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+        <div className="brand-lockup">
+          <div className="brand-mark">ZX</div>
+          <div><strong>ZENTRAX</strong><span>DISCOVERY</span></div>
+          <button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X size={18} /></button>
+        </div>
+        <div className="workspace-switch"><div className="workspace-avatar">W</div><div><b>Workspace</b><small>{connected ? "Tenant API session" : "Not connected"}</small></div><ChevronDown size={15} /></div>
+        <nav>
+          {(["WORKSPACE", "DISCOVERY", "ANALYSIS", "GOVERNANCE"] as const).map((group) => (
+            <div className="nav-group" key={group}>
+              <div className="nav-label">{group}</div>
+              {navigation.filter((item) => item.group === group).map((item) => {
+                const Icon = item.icon;
+                return <button key={item.id} className={`nav-item ${section === item.id ? "active" : ""}`} onClick={() => { setSection(item.id); setSidebarOpen(false); }}>
+                  <Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>
+                  {item.id === "infrastructure" && connected && <span className="nav-count">{assets.length}</span>}
+                </button>;
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="read-only-note"><ShieldCheck size={16} /><span>Read-only assessment mode</span></div>
+          <button className="nav-item" onClick={() => setNotice({ kind: "info", message: "This early release has no user profile or SSO settings screen." })}><SlidersHorizontal size={17} /><span>Settings</span></button>
+          <div className="sidebar-version"><span className="status-dot" /> Early access <span>v0.1</span></div>
+        </div>
+      </aside>
+
+      {sidebarOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />}
+      <main className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb"><button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><span>Workspace</span><span className="crumb-slash">/</span><b>{page.title}</b></div>
+          <div className="topbar-right">
+            <div className={`connection-pill ${connected ? "connected" : ""}`}><span className="status-dot" />{connected ? "API connected" : "Not connected"}</div>
+            {connected && <button className="text-button" onClick={disconnect}>Disconnect</button>}
+            <div className="avatar">ZX</div>
+          </div>
+        </header>
+
+        <div className="content-wrap">
+          <div className="page-heading">
+            <div><div className="eyebrow"><span className="eyebrow-line" /> SECURITY OPERATIONS</div><h1>{page.title}</h1><p>{page.description}</p></div>
+            <div className="heading-actions">
+              {connected && <button className="secondary-button" onClick={refresh} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Refresh</button>}
+              {!connected && <button className="secondary-button" onClick={() => document.getElementById("connection-panel")?.scrollIntoView({ behavior: "smooth" })}><KeyRound size={15} /> Connect API</button>}
+            </div>
+          </div>
+
+          {notice && <div className={`notice notice-${notice.kind}`} role="status"><span>{notice.kind === "success" ? <CheckCircle2 size={17} /> : notice.kind === "error" ? <AlertTriangle size={17} /> : <CircleHelp size={17} />}</span><p>{notice.message}</p><button className="icon-button" onClick={() => setNotice(null)} aria-label="Dismiss notification"><X size={16} /></button></div>}
+
+          {!connected && <section className="connection-panel" id="connection-panel">
+            <div className="connection-icon"><KeyRound size={21} /></div>
+            <div className="connection-copy"><h2>Connect to your ZentraX API</h2><p>Use a tenant API key issued by your administrator. The key remains in page memory only and is cleared when you disconnect or reload.</p></div>
+            <form className="connect-form" onSubmit={connectApi}>
+              <label>API base URL <input value={apiBase} onChange={(e) => setApiBase(e.target.value)} placeholder="Leave blank for same-origin / local proxy" /></label>
+              <label>Tenant API key <input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Paste your API key" required /></label>
+              <button className="primary-button" type="submit" disabled={connecting}>{connecting ? "Connecting…" : "Connect securely"} <ArrowRight size={16} /></button>
+            </form>
+            <div className="connection-foot"><LockKeyhole size={13} /> Never paste cloud provider credentials here. Use approved server-side secret management.</div>
+          </section>}
+
+          {connected && <div className="environment-banner"><div><span className="demo-tag">DEMO PROVIDER</span><b>Connected to the current API</b><span>Current scan creation returns synthetic inventory; no customer cloud account is contacted.</span></div><span className="environment-detail"><ShieldCheck size={15} /> Tenant-authenticated</span></div>}
+
+          {section === "overview" && <>
+            <div className="metric-grid">
+              <Metric icon={Boxes} label="Assets in assessment" value={connected ? String(assets.length) : "—"} detail={connected ? "Selected scan" : "Connect API to load"} />
+              <Metric icon={AlertTriangle} label="High / critical findings" value={connected ? String(highFindings) : "—"} detail="Requires human validation" tone="amber" />
+              <Metric icon={GitBranch} label="Dependencies mapped" value={connected && activeScan ? "Available" : "—"} detail="Open dependency analysis" />
+              <Metric icon={ShieldCheck} label="API access" value={connected ? "Authenticated" : "Offline"} detail="Tenant API key session" tone="green" />
+            </div>
+            <div className="section-grid">
+              <section className="panel panel-main"><PanelHeader title="Assessment inventory" subtitle="Recent tenant scans" action={<button className="inline-action" onClick={() => setSection("infrastructure")}>View inventory <ArrowRight size={14} /></button>} />
+                {!connected ? <EmptyState title="Connect your API to begin" text="Assessment data will appear here after a successful tenant API connection." /> :
+                  scans.length === 0 ? <EmptyState title="No assessments yet" text="Create a demo assessment to verify the current API workflow." /> :
+                    <div className="scan-list">{scans.slice(0, 5).map((scan) => <button className={`scan-row ${scan.scan_id === scanId ? "selected" : ""}`} key={scan.scan_id} onClick={() => setScanId(scan.scan_id)}><div className="scan-icon"><Database size={17} /></div><div className="scan-info"><b>{scan.scope.join(", ") || "Unspecified scope"}</b><small>{formatDate(scan.created_at)}</small></div><span className="scan-status"><span className="status-dot" />{scan.status}</span><ArrowRight size={15} /></button>)}</div>}
+              </section>
+              <section className="panel"><PanelHeader title="Risk signal" subtitle="Finding severity distribution" />
+                {!connected || findings.length === 0 ? <EmptyState title="No findings loaded" text="Select an assessment with findings to view its severity profile." /> :
+                  <div className="severity-summary">{["critical", "high", "medium", "low"].map((level) => <div className="severity-line" key={level}><span className={`severity-label ${severityClass(level)}`}>{level}</span><b>{findings.filter((item) => item.severity.toLowerCase() === level).length}</b><div className="severity-track"><i style={{ width: `${findings.length ? findings.filter((item) => item.severity.toLowerCase() === level).length / findings.length * 100 : 0}%` }} /></div></div>)}</div>}
+              </section>
+            </div>
+            <section className="panel"><PanelHeader title="Recent findings" subtitle="Evidence returned by the selected assessment" action={<button className="inline-action" onClick={() => setSection("risk")}>Review findings <ArrowRight size={14} /></button>} />
+              <FindingTable findings={findings.slice(0, 4)} />
+            </section>
+          </>}
+
+          {section === "infrastructure" && <section className="panel"><PanelHeader title="Discovered assets" subtitle={activeScan ? `Assessment ${activeScan.scan_id.slice(0, 8)} · ${assets.length} assets` : "Select or create an assessment"} action={<div className="table-actions"><div className="search-box"><Search size={15} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search assets" /></div></div>} />
+            {!connected ? <EmptyState title="API connection required" text="Connect a tenant API key to retrieve infrastructure records." /> : <>
+              <div className="table-wrap"><table><thead><tr><th>ASSET</th><th>TYPE</th><th>PROVIDER</th><th>REGION</th><th>CRITICALITY</th></tr></thead><tbody>
+                {filteredAssets.map((asset) => <tr key={asset.id}><td><div className="asset-name"><span className="asset-icon"><Server size={15} /></span><span><b>{asset.name}</b><small>{asset.id.slice(0, 15)}</small></span></div></td><td>{asset.type}</td><td><span className="provider-label">{asset.provider}</span></td><td>{asset.region ?? "—"}</td><td><span className={`severity-label ${severityClass(asset.criticality)}`}>{asset.criticality}</span></td></tr>)}
+              </tbody></table>{filteredAssets.length === 0 && <EmptyState title="No matching assets" text="Try a different search or select another assessment." />}</div>
+              <p className="table-footnote">Inventory source: current backend API. Confirm provider and collection coverage before relying on completeness.</p>
+            </>}</section>}
+
+          {section === "risk" && <AnalysisPanel connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Risk assessment" description="Deterministic assessment based on the evidence currently available." onRun={() => void loadAnalysis("risks")} findings={findings} />}
+          {section === "dependencies" && <AnalysisPanel connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Dependency analysis" description="Relationships and graph checks derived from the selected scan." onRun={() => void loadAnalysis("dependencies")} />}
+          {section === "recovery" && <AnalysisPanel connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Backup & recovery evidence" description="Configuration evidence only. No restore test is initiated by this console." onRun={() => void loadAnalysis("backup")} />}
+          {section === "reports" && <section className="panel report-panel"><PanelHeader title="Export assessment evidence" subtitle="Exports are generated by the backend for the selected scan." />
+            {!connected || !scanId ? <EmptyState title="Select an assessment" text="Connect to the API and select a scan before exporting." /> : <div className="export-grid"><ExportCard icon={FileBarChart2} title="CSV evidence export" text="Download asset and finding records as CSV." onClick={() => void exportReport("csv")} /><ExportCard icon={FileBarChart2} title="PDF assessment report" text="Download the backend-generated assessment report." onClick={() => void exportReport("pdf")} /></div>}
+            <p className="table-footnote">Reports include limitations and are not security certifications.</p></section>}
+          {section === "audit" && <AuditPanel connected={connected} apiKey={apiKey} apiBase={apiBase} />}
+          {(section === "exposure" || section === "history") && <section className="panel roadmap-panel"><div className="roadmap-icon"><Sparkles size={22} /></div><span className="coming-tag">NOT CONNECTED</span><h2>{page.title} is not available yet</h2><p>The current backend does not expose a live data source for this module. This screen intentionally does not invent exposure records or historical events.</p><div className="roadmap-note"><ShieldCheck size={16} /> This module will be enabled only after an authorized evidence source and its API are implemented and tested.</div></section>}
+
+          {connected && <section className="create-panel"><div><div className="eyebrow">DEVELOPMENT WORKFLOW</div><h3>Create a demo assessment</h3><p>This endpoint creates synthetic records only. It does not connect to a cloud account.</p></div><form onSubmit={createDemoScan}><label>Authorization reference<input value={authorization} onChange={(e) => setAuthorization(e.target.value)} required minLength={3} maxLength={200} /></label><label>Demo scope IDs<input value={scope} onChange={(e) => setScope(e.target.value)} placeholder="demo-account-001" required /></label><button className="primary-button" disabled={creating}>{creating ? "Creating…" : "Create demo scan"} <ArrowRight size={15} /></button></form></section>}
+          <footer className="page-footer"><span>© ZentraX Discovery</span><span><Shield size={13} /> Evidence-led · Read-only · Early development</span></footer>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function Metric({ icon: Icon, label, value, detail, tone = "" }: { icon: typeof Activity; label: string; value: string; detail: string; tone?: string }) {
+  return <div className="metric-card"><div className="metric-top"><span>{label}</span><div className={`metric-icon ${tone}`}><Icon size={17} /></div></div><strong>{value}</strong><small>{detail}</small></div>;
+}
+
+function PanelHeader({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) {
+  return <div className="panel-header"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>;
+}
+
+function EmptyState({ title, text }: { title: string; text: string }) {
+  return <div className="empty-state"><div className="empty-icon"><Database size={19} /></div><b>{title}</b><p>{text}</p></div>;
+}
+
+function FindingTable({ findings }: { findings: Finding[] }) {
+  if (!findings.length) return <EmptyState title="No findings to display" text="Findings will appear after an assessment is selected." />;
+  return <div className="finding-list">{findings.map((finding) => <div className="finding-row" key={finding.id}><span className={`severity-label ${severityClass(finding.severity)}`}>{finding.severity}</span><div><b>{finding.title}</b><p>{finding.description}</p></div><ArrowRight size={15} /></div>)}</div>;
+}
+
+function AnalysisPanel({ connected, scanId, loading, analysis, title, description, onRun, findings }: { connected: boolean; scanId: string; loading: boolean; analysis: Record<string, unknown> | null; title: string; description: string; onRun: () => void; findings?: Finding[] }) {
+  return <section className="panel analysis-panel"><PanelHeader title={title} subtitle={description} />
+    {!connected || !scanId ? <EmptyState title="Assessment required" text="Connect the API and select an assessment to run this analysis." /> :
+      <><div className="analysis-toolbar"><span className="analysis-scope"><CheckCircle2 size={15} /> Selected scan: {scanId.slice(0, 8)}</span><button className="primary-button" onClick={onRun} disabled={loading}>{loading ? "Analyzing…" : "Run analysis"} <ArrowRight size={15} /></button></div>
+      {findings && <FindingTable findings={findings} />}
+      {analysis && <pre className="json-output">{JSON.stringify(analysis, null, 2)}</pre>}
+      {!analysis && !findings?.length && <EmptyState title="Analysis has not been run" text="Run the backend analysis to inspect its evidence and result." />}</>}
+  </section>;
+}
+
+function ExportCard({ icon: Icon, title, text, onClick }: { icon: typeof FileBarChart2; title: string; text: string; onClick: () => void }) {
+  return <button className="export-card" onClick={onClick}><div className="export-icon"><Icon size={19} /></div><div><b>{title}</b><p>{text}</p></div><ArrowDownToLine size={17} /></button>;
+}
+
+function AuditPanel({ connected, apiKey, apiBase }: { connected: boolean; apiKey: string; apiBase: string }) {
+  const [events, setEvents] = useState<Array<{ action: string; resource_id: string | null; created_at: string; details: Record<string, unknown> }>>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!connected || !apiKey) return;
+    let cancelled = false;
+    request<typeof events>("/api/v1/audit", apiKey, {}, apiBase)
+      .then((rows) => { if (!cancelled) { setEvents(rows); setError(""); } })
+      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Audit API unavailable."); });
+    return () => { cancelled = true; };
+  }, [connected, apiKey, apiBase]);
+  if (!connected) return <section className="panel"><EmptyState title="API connection required" text="Connect a tenant API key to retrieve audit events." /></section>;
+  if (error) return <section className="panel"><EmptyState title="Audit access unavailable" text={error} /></section>;
+  return <section className="panel"><PanelHeader title="Tenant audit events" subtitle="Latest events returned by the backend (up to 100)." />
+    {events.length ? <div className="audit-list">{events.map((event, index) => <div className="audit-row" key={`${event.created_at}-${index}`}><span className="audit-dot" /><div><b>{event.action}</b><small>{event.resource_id ?? "No resource ID"} · {formatDate(event.created_at)}</small></div></div>)}</div> : <EmptyState title="No audit events" text="No audit events were returned for this tenant." />}
+  </section>;
+}

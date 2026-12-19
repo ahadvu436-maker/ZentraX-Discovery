@@ -1,0 +1,1 @@
+"""Cognitive modules for bounded, evidence-grounded AI workflows."""

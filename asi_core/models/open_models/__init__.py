@@ -1,0 +1,1 @@
+"""Extension point for explicitly configured open-weight model runtimes."""
