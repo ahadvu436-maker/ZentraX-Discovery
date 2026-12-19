@@ -134,6 +134,21 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
     assert jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])["status"] == "queued"
     assert jobs.get(tenant_id=tenant_b, job_id=queued["job_id"]) is None
 
+    claimed = jobs.claim_next(tenant_id=tenant_a, worker_id="integration-worker-a")
+    assert claimed is not None
+    assert claimed["job_id"] == queued["job_id"]
+    assert claimed["attempts"] == 1
+    assert jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])["status"] == "running"
+
+    jobs.fail(
+        tenant_id=tenant_a, job_id=queued["job_id"], scan_id=queued["scan_id"],
+        error_code="integration_retry", retry=True, worker_id="integration-worker-a",
+    )
+    retry_state = jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])
+    assert retry_state["status"] == "queued"
+    assert retry_state["last_error"] == "integration_retry"
+    assert jobs.get(tenant_id=tenant_b, job_id=queued["job_id"]) is None
+
     from backend.app.postgres_audit_chain import PostgresAuditChainRepository
     audit = PostgresAuditChainRepository(dsn=DSN)
     verified = audit.verify(tenant_id=tenant_a)
@@ -168,17 +183,3 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
                 (tenant_a,),
             )
 
-    claimed = jobs.claim_next(tenant_id=tenant_a, worker_id="integration-worker-a")
-    assert claimed is not None
-    assert claimed["job_id"] == queued["job_id"]
-    assert claimed["attempts"] == 1
-    assert jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])["status"] == "running"
-
-    jobs.fail(
-        tenant_id=tenant_a, job_id=queued["job_id"], scan_id=queued["scan_id"],
-        error_code="integration_retry", retry=True, worker_id="integration-worker-a",
-    )
-    retry_state = jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])
-    assert retry_state["status"] == "queued"
-    assert retry_state["last_error"] == "integration_retry"
-    assert jobs.get(tenant_id=tenant_b, job_id=queued["job_id"]) is None
