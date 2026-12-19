@@ -7,7 +7,7 @@ type Context = { params: Promise<{ scanId: string }> };
 export async function GET(request: NextRequest, context: Context) {
   const { scanId } = await context.params;
   if (!/^[0-9a-fA-F-]{36}$/.test(scanId)) return NextResponse.json({ detail: "Invalid scan identifier." }, { status: 400 });
-  const base = process.env.ZENTRAX_API_BASE_URL?.replace(/\\/$/, "");
+  const base = process.env.ZENTRAX_API_BASE_URL?.replace(/\/+$/, "");
   const key = request.headers.get("x-api-key");
   if (!base) return NextResponse.json({ detail: "Dashboard API is not configured on the server." }, { status: 503 });
   if (!key) return NextResponse.json({ detail: "Tenant API key is required." }, { status: 401 });
