@@ -13,6 +13,7 @@ def test_scan_authorization_reference_and_scope_are_retained_in_audit(monkeypatc
         "ZENTRAX_TENANT_API_KEY_HASHES",
         json.dumps({key_hash: "audit-tenant"}),
     )
+    monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"audit-tenant": "owner"}))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "authorization-audit.db")
 
     authorization_reference = "CUSTOMER-APPROVAL-2026-001"
