@@ -181,3 +181,82 @@ def get_audit_events(tenant_id: str, limit: int = 100) -> list[dict]:
     return [{"action": r["action"], "resource_id": r["resource_id"],
              "created_at": _iso(r["created_at"]), "details": r["event_data"] or {}}
             for r in rows]
+
+
+def create_cloud_scan(
+    tenant_id: str,
+    scan_id: str,
+    authorization_reference: str,
+    provider: str,
+    scope: list[str],
+    result: dict[str, Any],
+    created_at: str,
+) -> None:
+    """Persist a real provider scan and its evidence atomically under tenant RLS."""
+    from uuid import uuid5, NAMESPACE_URL
+
+    assets = result.get("assets", [])
+    dependency_map = result.get("dependencies", {})
+    risk_analysis = result.get("risk_analysis", {})
+    asset_ids: dict[str, str] = {}
+    for asset in assets:
+        external_id = str(asset["resource_id"])
+        asset_ids[external_id] = str(uuid5(NAMESPACE_URL, f"zentrax:{tenant_id}:{scan_id}:{provider}:{external_id}"))
+
+    with tenant_connection(tenant_id) as conn:
+        conn.execute(
+            """INSERT INTO scans
+               (id, tenant_id, status, authorization_reference, scope, started_at, completed_at, created_at)
+               VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s)""",
+            (scan_id, tenant_id, "partial" if result.get("status") == "partial" else "succeeded",
+             authorization_reference, _json(scope), created_at, created_at, created_at),
+        )
+        for asset in assets:
+            external_id = str(asset["resource_id"])
+            evidence = {
+                **(asset.get("metadata") if isinstance(asset.get("metadata"), dict) else {}),
+                "evidence": asset.get("evidence", {}),
+                "external_id": external_id,
+            }
+            conn.execute(
+                """INSERT INTO assets
+                   (id, tenant_id, scan_id, provider, external_id, asset_type, name, region, evidence)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)""",
+                (asset_ids[external_id], tenant_id, scan_id, provider, external_id,
+                 asset.get("asset_type") or asset.get("type") or "cloud_resource",
+                 asset.get("name") or external_id, asset.get("region"), _json(evidence)),
+            )
+        for edge in dependency_map.get("edges", []):
+            source_id = asset_ids.get(str(edge.get("source")))
+            target_id = asset_ids.get(str(edge.get("target")))
+            if source_id and target_id:
+                conn.execute(
+                    """INSERT INTO dependencies
+                       (tenant_id, scan_id, source_asset_id, target_asset_id, relation, evidence)
+                       VALUES (%s, %s, %s, %s, %s, %s::jsonb)""",
+                    (tenant_id, scan_id, source_id, target_id, edge.get("relation", "depends_on"),
+                     _json({"source": "explicit_provider_reference", "field": edge.get("evidence_field")})),
+                )
+        for finding in risk_analysis.get("findings", []):
+            external_asset_id = str(finding.get("asset_id", ""))
+            conn.execute(
+                """INSERT INTO findings
+                   (tenant_id, scan_id, asset_id, severity, code, message, evidence)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)""",
+                (tenant_id, scan_id, asset_ids.get(external_asset_id),
+                 finding.get("severity", "info"), finding.get("code", "UNCLASSIFIED"),
+                 finding.get("message", "Evidence-based risk observation"),
+                 _json({
+                     "description": finding.get("description", ""),
+                     "evidence": finding.get("evidence", {}),
+                     "recommendation": finding.get("recommendation", ""),
+                     "limitations": risk_analysis.get("limitations", []),
+                 })),
+            )
+        _insert_audit(
+            conn, tenant_id, "cloud_scan.completed", "scan", scan_id,
+            authorization_reference,
+            {"provider": provider, "scope": scope, "asset_count": len(assets),
+             "collection_error_count": len(result.get("collection_errors", [])),
+             "status": result.get("status")},
+        )
