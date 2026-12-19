@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from uuid import UUID
 from datetime import datetime, timezone
 from typing import Any
 
@@ -110,9 +111,13 @@ def list_scans(tenant_id: str) -> list[dict]:
 
 
 def get_scan(tenant_id: str, scan_id: str) -> dict | None:
+    try:
+        scan_uuid = str(UUID(scan_id))
+    except (ValueError, TypeError, AttributeError):
+        return None
     with tenant_connection(tenant_id) as conn:
         row = conn.execute(
-            "SELECT id, status, scope, created_at FROM scans WHERE id=%s", (scan_id,)
+            "SELECT id, status, scope, created_at FROM scans WHERE id=%s", (scan_uuid,)
         ).fetchone()
     if row is None:
         return None
