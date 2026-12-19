@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 import jwt
+import hmac
 
 MFA_AMR_VALUES = frozenset({"mfa", "otp", "hwk", "swk", "webauthn", "sms", "totp"})
 
@@ -24,6 +25,7 @@ class OIDCIdentity:
 def verify_oidc_token(
     token: str, *, jwks_client, issuer: str, audience: str,
     require_mfa: bool = True,
+    expected_nonce: str | None = None,
 ) -> OIDCIdentity:
     if not isinstance(token,str) or not token or len(token)>16384:
         raise OIDCAuthenticationError("bearer token is missing or invalid")
@@ -39,6 +41,10 @@ def verify_oidc_token(
         )
     except Exception as exc:
         raise OIDCAuthenticationError("OIDC token validation failed") from exc
+    if expected_nonce is not None:
+        nonce = claims.get("nonce")
+        if not isinstance(nonce, str) or not hmac.compare_digest(nonce, expected_nonce):
+            raise OIDCAuthenticationError("OIDC nonce validation failed")
     subject = claims.get("sub")
     email = claims.get("email")
     email_verified = claims.get("email_verified") is True
