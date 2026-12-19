@@ -246,8 +246,12 @@ def create_cloud_scan(
                 (tenant_id, scan_id, asset_ids.get(external_asset_id),
                  finding.get("severity", "info"), finding.get("code", "UNCLASSIFIED"),
                  finding.get("message", "Evidence-based risk observation"),
-                 _json({"evidence": finding.get("evidence", {}),
-                        "limitations": risk_analysis.get("limitations", [])})),
+                 _json({
+                     "description": finding.get("description", ""),
+                     "evidence": finding.get("evidence", {}),
+                     "recommendation": finding.get("recommendation", ""),
+                     "limitations": risk_analysis.get("limitations", []),
+                 })),
             )
         _insert_audit(
             conn, tenant_id, "cloud_scan.completed", "scan", scan_id,
