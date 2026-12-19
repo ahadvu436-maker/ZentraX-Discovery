@@ -114,3 +114,14 @@ def test_missing_postgres_dsn_fails_closed(monkeypatch):
     repo = PostgresCloudAuthorizationRepository()
     with pytest.raises(PostgresAuthorizationStoreError, match="DSN is required"):
         repo.get(tenant_id="11111111-1111-4111-8111-111111111111", grant_id="grant-001")
+
+def test_postgres_repository_rejects_non_uuid_tenant_before_database_access():
+    repo = PostgresCloudAuthorizationRepository(
+        dsn="postgresql://test",
+        connect_factory=lambda _dsn: (_ for _ in ()).throw(
+            AssertionError("database must not be opened for invalid tenant context")
+        ),
+    )
+    from backend.app.cloud_authorization import CloudAuthorizationError
+    with pytest.raises(CloudAuthorizationError, match="must be a UUID"):
+        repo.get(tenant_id="tenant-a", grant_id="grant-001")
