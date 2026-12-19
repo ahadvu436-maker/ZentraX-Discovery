@@ -28,6 +28,8 @@ TENANT_A = "11111111-1111-4111-8111-111111111111"
 TENANT_B = "22222222-2222-4222-8222-222222222222"
 SCAN_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SCAN_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+ASSET_A = "aaaaaaaa-1111-4111-8111-111111111111"
+ASSET_B = "bbbbbbbb-2222-4222-8222-222222222222"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -72,6 +74,12 @@ def test_non_superuser_runtime_role_and_tenant_row_isolation(monkeypatch):
             "VALUES (%s, %s, 'succeeded', 'AUTH-A', '[]'::jsonb)",
             (SCAN_A, TENANT_A),
         )
+        conn.execute(
+            """INSERT INTO assets
+               (id, tenant_id, scan_id, provider, external_id, asset_type, name)
+               VALUES (%s, %s, %s, 'demo', 'asset-a', 'compute', 'tenant-a-asset')""",
+            (ASSET_A, TENANT_A, SCAN_A),
+        )
 
     with tenant_connection(TENANT_B) as conn:
         conn.execute(
@@ -79,6 +87,30 @@ def test_non_superuser_runtime_role_and_tenant_row_isolation(monkeypatch):
             "VALUES (%s, %s, 'succeeded', 'AUTH-B', '[]'::jsonb)",
             (SCAN_B, TENANT_B),
         )
+        conn.execute(
+            """INSERT INTO assets
+               (id, tenant_id, scan_id, provider, external_id, asset_type, name)
+               VALUES (%s, %s, %s, 'demo', 'asset-b', 'compute', 'tenant-b-asset')""",
+            (ASSET_B, TENANT_B, SCAN_B),
+        )
+        # Even with valid RLS context, composite foreign keys prevent
+        # cross-tenant/cross-scan references hidden behind FK checks.
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            with conn.transaction():
+                conn.execute(
+                    """INSERT INTO dependencies
+                       (tenant_id, scan_id, source_asset_id, target_asset_id, relation, evidence)
+                       VALUES (%s, %s, %s, %s, 'depends_on', '{}'::jsonb)""",
+                    (TENANT_B, SCAN_B, ASSET_A, ASSET_B),
+                )
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            with conn.transaction():
+                conn.execute(
+                    """INSERT INTO findings
+                       (tenant_id, scan_id, asset_id, severity, code, message, evidence)
+                       VALUES (%s, %s, %s, 'high', 'FORGED', 'cross-tenant asset', '{}'::jsonb)""",
+                    (TENANT_B, SCAN_B, ASSET_A),
+                )
         visible = conn.execute("SELECT id FROM scans ORDER BY id").fetchall()
         assert [row["id"] for row in visible] == [UUID(SCAN_B)]
 
