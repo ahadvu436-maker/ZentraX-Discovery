@@ -40,3 +40,38 @@ def test_rejects_blank_tenant_identifier():
     mapping = json.dumps({key_hash("known-secret"): " "})
     with pytest.raises(TenantAuthenticationError):
         resolve_tenant("known-secret", mapping)
+
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        json.dumps({"not-a-sha256-hash": "tenant-a"}),
+        json.dumps({key_hash("known-secret"): " tenant-a"}),
+        json.dumps({key_hash("known-secret"): "tenant a"}),
+        json.dumps({key_hash("known-secret"): "x" * 129}),
+        json.dumps({
+            key_hash("known-secret"): "tenant-a",
+            "invalid-extra-entry": "tenant-b",
+        }),
+    ],
+)
+def test_rejects_malformed_authentication_configuration(mapping):
+    with pytest.raises(TenantAuthenticationError):
+        resolve_tenant("known-secret", mapping)
+
+
+def test_rejects_case_insensitive_duplicate_key_hashes():
+    digest = key_hash("known-secret")
+    mapping = json.dumps({
+        digest: "tenant-a",
+        digest.upper(): "tenant-b",
+    })
+    with pytest.raises(TenantAuthenticationError):
+        resolve_tenant("known-secret", mapping)
+
+
+@pytest.mark.parametrize("tenant_id", ["tenant-a", "Tenant_2", "org.example:prod"])
+def test_accepts_supported_tenant_identifier_formats(tenant_id):
+    mapping = json.dumps({key_hash("known-secret"): tenant_id})
+    assert resolve_tenant("known-secret", mapping) == tenant_id
