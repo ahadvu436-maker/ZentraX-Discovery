@@ -111,3 +111,36 @@ def test_real_postgres_persists_scan_assets_with_tenant_row_level_isolation():
         assert connection.execute(
             "SELECT count(*) FROM assets WHERE scan_id = %s", (saved["scan_id"],)
         ).fetchone()[0] == 0
+
+
+def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
+    from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
+
+    tenant_a = "11111111-1111-4111-8111-111111111111"
+    tenant_b = "22222222-2222-4222-8222-222222222222"
+    jobs = PostgresCloudJobRepository(dsn=DSN)
+    queued = jobs.enqueue(
+        tenant_id=tenant_a,
+        grant_id="integration-grant-queue-a",
+        authorization_reference="customer-approved-queue-test",
+        provider="aws",
+        scope={"account_id": "123456789012", "regions": ["us-east-1"]},
+    )
+    assert queued["status"] == "queued"
+    assert jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])["status"] == "queued"
+    assert jobs.get(tenant_id=tenant_b, job_id=queued["job_id"]) is None
+
+    claimed = jobs.claim_next(tenant_id=tenant_a, worker_id="integration-worker-a")
+    assert claimed is not None
+    assert claimed["job_id"] == queued["job_id"]
+    assert claimed["attempts"] == 1
+    assert jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])["status"] == "running"
+
+    jobs.fail(
+        tenant_id=tenant_a, job_id=queued["job_id"], scan_id=queued["scan_id"],
+        error_code="integration_retry", retry=True,
+    )
+    retry_state = jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])
+    assert retry_state["status"] == "queued"
+    assert retry_state["last_error"] == "integration_retry"
+    assert jobs.get(tenant_id=tenant_b, job_id=queued["job_id"]) is None
