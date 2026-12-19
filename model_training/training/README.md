@@ -1,0 +1,2 @@
+# Training
+Training is never triggered by runtime agents. Add a reviewed pipeline only after dataset licensing, consent, PII screening, tenant separation, reproducibility, and evaluation gates are defined. Never train on customer data by default.
