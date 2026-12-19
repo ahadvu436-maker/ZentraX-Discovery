@@ -51,8 +51,6 @@ def test_cloud_scan_api_invokes_orchestrator_and_persists_result(monkeypatch):
 
     monkeypatch.setattr(main, "use_postgres", lambda: True)
     calls = {}
-    monkeypatch.setattr(mvp_orchestrator, "run_unified_discovery", lambda **kwargs: calls.setdefault("orchestrator", kwargs) or _result())
-    # setdefault returns the kwargs dict, so use an explicit deterministic result.
     def fake_orchestrator(**kwargs):
         calls["orchestrator"] = kwargs
         return _result()
