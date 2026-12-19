@@ -17,7 +17,6 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 _MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "database" / "migrations"
-_MIGRATION_NAME = "001_initial_postgresql.sql"
 
 
 class PostgresConfigurationError(RuntimeError):
@@ -60,32 +59,33 @@ def tenant_connection(tenant_id: str) -> Iterator[Connection]:
 
 
 def run_migrations() -> None:
-    """Apply the checked-in baseline migration once, transactionally."""
-    migration_path = _MIGRATIONS_DIR / _MIGRATION_NAME
-    if not migration_path.is_file():
-        raise PostgresConfigurationError(f"Migration file is missing: {_MIGRATION_NAME}")
-    migration_sql = migration_path.read_text(encoding="utf-8")
-    if not migration_sql.strip():
-        raise PostgresConfigurationError("Migration file is empty")
+    """Apply all ordered SQL migrations that have not yet been recorded."""
+    migration_paths = sorted(_MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql"))
+    if not migration_paths:
+        raise PostgresConfigurationError("No SQL migration files were found")
 
     with psycopg.connect(get_database_url(), autocommit=False) as conn:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations "
             "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
         )
-        already_applied = conn.execute(
-            "SELECT 1 FROM schema_migrations WHERE version = %s",
-            (_MIGRATION_NAME,),
-        ).fetchone()
-        if already_applied:
-            return
-        # The migration contains multiple SQL statements and a DO block.
-        # psycopg's extended/prepared execution does not accept that batch.
-        conn.execute(migration_sql, prepare=False)
-        conn.execute(
-            "INSERT INTO schema_migrations(version) VALUES (%s)",
-            (_MIGRATION_NAME,),
-        )
+        for migration_path in migration_paths:
+            migration_name = migration_path.name
+            migration_sql = migration_path.read_text(encoding="utf-8")
+            if not migration_sql.strip():
+                raise PostgresConfigurationError(f"Migration file is empty: {migration_name}")
+            already_applied = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = %s",
+                (migration_name,),
+            ).fetchone()
+            if already_applied:
+                continue
+            # Migration files intentionally contain multi-statement SQL and DO blocks.
+            conn.execute(migration_sql, prepare=False)
+            conn.execute(
+                "INSERT INTO schema_migrations(version) VALUES (%s)",
+                (migration_name,),
+            )
 
 
 def assert_runtime_role_is_not_superuser(conn: Connection) -> None:
@@ -98,7 +98,7 @@ def assert_runtime_role_is_not_superuser(conn: Connection) -> None:
                    JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE n.nspname = current_schema()
                      AND c.relname IN
-                       ('cloud_connections','scans','assets','dependencies','findings','audit_events')
+                       ('cloud_connections','authorization_records','scans','assets','dependencies','findings','audit_events')
                      AND c.relowner = r.oid
                ) AS owns_protected_tables
         FROM pg_roles r WHERE r.rolname = current_user
