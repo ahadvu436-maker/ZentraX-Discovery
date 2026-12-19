@@ -110,8 +110,8 @@ def heartbeat(*, tenant_id: str, job_id: str, worker_id: str,
     with tenant_connection(tenant) as conn:
         changed = conn.execute(
             """UPDATE discovery_jobs SET lease_expires_at=%s,updated_at=%s
-               WHERE id=%s AND tenant_id=%s AND status='running' AND lease_owner=%s""",
-            (now + timedelta(seconds=lease_seconds), now, job_uuid, tenant, worker_id),
+               WHERE id=%s AND tenant_id=%s AND status='running' AND lease_owner=%s AND lease_expires_at > %s""",
+            (now + timedelta(seconds=lease_seconds), now, job_uuid, tenant, worker_id, now),
         ).rowcount
     if changed != 1:
         raise PostgresJobQueueError("job lease not found for this tenant/worker")
@@ -132,7 +132,7 @@ def finish(*, tenant_id: str, job_id: str, worker_id: str,
             """SELECT attempts,max_attempts FROM discovery_jobs
                WHERE id=%s AND tenant_id=%s AND status='running' AND lease_owner=%s
                FOR UPDATE""",
-            (job_uuid, tenant, worker_id),
+            (job_uuid, tenant, worker_id, now),
         ).fetchone()
         if row is None:
             raise PostgresJobQueueError("job lease not found for this tenant/worker")
