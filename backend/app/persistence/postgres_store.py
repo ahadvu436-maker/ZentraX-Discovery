@@ -260,3 +260,93 @@ def create_cloud_scan(
              "collection_error_count": len(result.get("collection_errors", [])),
              "status": result.get("status")},
         )
+
+
+def append_exposure_observations(
+    tenant_id: str,
+    authorization_reference: str,
+    provider: str,
+    observations: list[dict[str, Any]],
+) -> int:
+    """Persist normalized exposure evidence idempotently under tenant RLS."""
+    inserted = 0
+    with tenant_connection(tenant_id) as conn:
+        for row in observations:
+            observed_at = row.get("observed_at")
+            if not isinstance(observed_at, str) or not observed_at:
+                continue
+            evidence = row.get("evidence") if isinstance(row.get("evidence"), dict) else {}
+            payload = {
+                "tenant_id": tenant_id,
+                "authorization_reference": authorization_reference,
+                "provider": provider,
+                "asset_id": str(row.get("asset_id") or ""),
+                "observed_at": observed_at,
+                "exposure_state": str(row.get("exposure_state") or "unknown"),
+                "domain": row.get("domain"),
+                "ip": row.get("ip"),
+                "port": row.get("port"),
+                "evidence_source": str(row.get("evidence_source") or ""),
+                "evidence_reference": row.get("evidence_reference"),
+                "confidence": str(row.get("confidence") or "unrated"),
+                "evidence": evidence,
+            }
+            digest = hashlib.sha256(_json(payload).encode("utf-8")).hexdigest()
+            cursor = conn.execute(
+                """INSERT INTO exposure_observations
+                   (tenant_id, authorization_reference, provider, asset_id, observed_at,
+                    exposure_state, domain, ip, port, evidence_source, evidence_reference,
+                    confidence, evidence, evidence_hash)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                   ON CONFLICT (tenant_id, evidence_hash) DO NOTHING""",
+                (
+                    tenant_id, authorization_reference, provider, payload["asset_id"],
+                    observed_at, payload["exposure_state"], payload["domain"], payload["ip"],
+                    payload["port"], payload["evidence_source"], payload["evidence_reference"],
+                    payload["confidence"], _json(evidence), digest,
+                ),
+            )
+            inserted += max(cursor.rowcount, 0)
+    return inserted
+
+
+def list_exposure_observations(
+    tenant_id: str,
+    authorization_reference: str,
+    asset_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Read historical evidence for one tenant and authorization boundary."""
+    with tenant_connection(tenant_id) as conn:
+        if asset_ids:
+            rows = conn.execute(
+                """SELECT asset_id, observed_at, exposure_state, domain, ip, port,
+                          evidence_source, evidence_reference, confidence, evidence
+                   FROM exposure_observations
+                   WHERE authorization_reference = %s AND asset_id = ANY(%s)
+                   ORDER BY observed_at ASC, id ASC""",
+                (authorization_reference, asset_ids),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT asset_id, observed_at, exposure_state, domain, ip, port,
+                          evidence_source, evidence_reference, confidence, evidence
+                   FROM exposure_observations
+                   WHERE authorization_reference = %s
+                   ORDER BY observed_at ASC, id ASC""",
+                (authorization_reference,),
+            ).fetchall()
+    return [
+        {
+            "asset_id": row["asset_id"],
+            "observed_at": _iso(row["observed_at"]),
+            "exposure_state": row["exposure_state"],
+            "domain": row["domain"],
+            "ip": row["ip"],
+            "port": row["port"],
+            "evidence_source": row["evidence_source"],
+            "evidence_reference": row["evidence_reference"],
+            "confidence": row["confidence"],
+            "evidence": row["evidence"] or {},
+        }
+        for row in rows
+    ]
