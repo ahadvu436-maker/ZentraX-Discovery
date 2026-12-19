@@ -19,7 +19,7 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - PostgreSQL baseline migration with tenant-owned tables and row-level security policies; SQLite remains the active demo database.
 - Unit tests cover scope validation, account mismatch rejection, inventory normalization, analysis engines, profile guardrails and API tenant boundaries. Run with `pip install -r requirements-cloud.txt && pytest -q`.
 
-**Still not complete:** live AWS/Azure/GCP account validation, on-prem collectors, PostgreSQL runtime integration and migration runner, background scan workers/scheduling, OIDC/SSO and MFA, per-user identity lifecycle/RBAC, managed secrets and key rotation integration, distributed rate limiting, durable tamper-evident audit storage, production dashboard, PDF export, live provider dependency enrichment, independent security review and deployment.
+**Still not complete:** live AWS/Azure/GCP account validation, on-prem collectors, PostgreSQL runtime integration and migration runner, background scan workers/scheduling, OIDC/SSO and MFA, per-user identity lifecycle/RBAC, managed secrets and key rotation integration, live Redis connectivity/multi-worker validation, durable tamper-evident audit storage, production dashboard, PDF export, live provider dependency enrichment, independent security review and deployment.
 
 ## Planned MVP capabilities
 
