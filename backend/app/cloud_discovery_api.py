@@ -1,11 +1,8 @@
-"""Authenticated API for persisted-grant, read-only AWS discovery.
-
-Only Owner role can initiate scans. The API accepts an opaque grant ID and exact
-scope, never cloud credentials, approval objects, role ARNs, or raw secrets.
-"""
+"""Authenticated API for enqueueing tenant-approved cloud discovery jobs."""
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 from uuid import UUID
 
@@ -13,13 +10,8 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
-from backend.app.cloud_authorization import CloudAuthorizationError
-from backend.app.cloud_scan_service import run_persisted_authorized_cloud_discovery
-from backend.app.postgres_scan_repository import (
-    PostgresCloudScanRepository,
-    PostgresScanStoreError,
-)
-from backend.app.server_cloud_credentials import ServerSideCloudCredentialResolver
+from backend.app.cloud_authorization import CloudAuthorizationError, validate_requested_scope
+from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository, PostgresCloudJobStoreError
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
 from database.postgres_authorization import (
     PostgresAuthorizationStoreError,
@@ -54,73 +46,88 @@ class CloudDiscoveryRequest(BaseModel):
         return values
 
 
-def _require_owner(tenant_id: str) -> None:
+def _require_permission(tenant_id: str, permission: Permission) -> None:
     try:
-        role_map = json.loads(__import__("os").getenv("ZENTRAX_TENANT_ROLES", "{}"))
+        role_map = json.loads(os.getenv("ZENTRAX_TENANT_ROLES", "{}"))
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=503, detail="Role configuration is invalid") from exc
     if not isinstance(role_map, dict):
         raise HTTPException(status_code=503, detail="Role configuration is invalid")
     try:
-        authorize(role_map.get(tenant_id, "viewer"), Permission.SECURITY_CONFIGURE)
+        authorize(role_map.get(tenant_id, "viewer"), permission)
     except AuthorizationError as exc:
-        raise HTTPException(status_code=403, detail="Owner permission is required") from exc
+        raise HTTPException(status_code=403, detail="Insufficient role permissions") from exc
 
 
-@router.post("/api/v1/cloud-discovery", status_code=201)
-def create_cloud_discovery(
-    payload: CloudDiscoveryRequest,
-    x_api_key: str | None = Header(default=None),
-) -> dict[str, Any]:
+def _tenant_from_key(x_api_key: str | None) -> str:
     try:
         tenant_id = resolve_tenant(x_api_key)
+        return str(UUID(tenant_id))
     except TenantAuthenticationError as exc:
         raise HTTPException(status_code=401, detail="A valid tenant API key is required") from exc
-    try:
-        tenant_id = str(UUID(tenant_id))
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(
             status_code=403,
             detail="This cloud-discovery route requires a UUID-backed PostgreSQL tenant.",
         ) from exc
-    _require_owner(tenant_id)
 
+
+@router.post("/api/v1/cloud-discovery", status_code=202)
+def create_cloud_discovery(
+    payload: CloudDiscoveryRequest,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    # AWS is the only provider with a reviewed tenant-bound server-side identity adapter.
+    if payload.provider != "aws":
+        raise HTTPException(status_code=422, detail="This deployment currently supports AWS cloud jobs only.")
     scope = {
-        "provider": payload.provider,
         "account_id": payload.account_id,
         "regions": payload.regions,
         "subscription_ids": payload.subscription_ids,
         "project_ids": payload.project_ids,
     }
     try:
-        result = run_persisted_authorized_cloud_discovery(
-            tenant_id=tenant_id,
-            grant_id=payload.grant_id,
-            authorization_repository=PostgresCloudAuthorizationRepository(),
-            credential_resolver=ServerSideCloudCredentialResolver(),
-            provider=payload.provider,
-            account_id=payload.account_id,
+        grants = PostgresCloudAuthorizationRepository()
+        grant = grants.get(tenant_id=tenant_id, grant_id=payload.grant_id)
+        if grant is None:
+            raise CloudAuthorizationError("No active authorization grant exists for this tenant.")
+        validate_requested_scope(
+            grant, provider=payload.provider, account_id=payload.account_id,
             regions=tuple(payload.regions),
             subscription_ids=tuple(payload.subscription_ids),
             project_ids=tuple(payload.project_ids),
         )
-        saved = PostgresCloudScanRepository().save_completed_scan(
-            tenant_id=tenant_id,
-            authorization_reference=result["authorization"]["authorization_reference"],
-            provider=payload.provider,
-            scope=scope,
-            result=result,
+        queued = PostgresCloudJobRepository().enqueue(
+            tenant_id=tenant_id, grant_id=payload.grant_id,
+            authorization_reference=grant.authorization_reference,
+            provider=payload.provider, scope=scope,
         )
     except CloudAuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except (PostgresAuthorizationStoreError, PostgresScanStoreError) as exc:
-        raise HTTPException(status_code=503, detail="Durable cloud-discovery storage is unavailable") from exc
+    except (PostgresAuthorizationStoreError, PostgresCloudJobStoreError) as exc:
+        raise HTTPException(status_code=503, detail="Durable cloud-discovery queue is unavailable") from exc
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail="The requested cloud-discovery scope is invalid") from exc
-
     return {
-        **saved,
+        **queued,
         "read_only": True,
-        "limitations": result.get("limitations", []),
-        "notice": "Only the persisted customer-approved scope was queried. No cloud resources were modified.",
+        "notice": "The approved AWS inventory job is queued. A tenant-scoped worker must process it.",
     }
+
+
+@router.get("/api/v1/cloud-discovery/jobs/{job_id}")
+def get_cloud_discovery_job(
+    job_id: str,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.SCAN_READ)
+    try:
+        job = PostgresCloudJobRepository().get(tenant_id=tenant_id, job_id=job_id)
+    except (PostgresCloudJobStoreError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Durable cloud-discovery queue is unavailable") from exc
+    if job is None:
+        raise HTTPException(status_code=404, detail="Cloud-discovery job not found")
+    return job
