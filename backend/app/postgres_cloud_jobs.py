@@ -107,11 +107,13 @@ class PostgresCloudJobRepository:
                     (tenant_id,),
                 )
                 cur.execute(
-                    """SELECT id, scan_id, grant_id, provider, scope, attempts, max_attempts
-                    FROM cloud_discovery_jobs
-                    WHERE tenant_id=%s AND status='queued' AND available_at <= now()
-                    ORDER BY created_at LIMIT 1
-                    FOR UPDATE SKIP LOCKED""",
+                    """SELECT j.id, j.scan_id, j.grant_id, j.provider, j.scope,
+                    j.attempts, j.max_attempts, s.authorization_reference
+                    FROM cloud_discovery_jobs j
+                    JOIN scans s ON s.tenant_id=j.tenant_id AND s.id=j.scan_id
+                    WHERE j.tenant_id=%s AND j.status='queued' AND j.available_at <= now()
+                    ORDER BY j.created_at LIMIT 1
+                    FOR UPDATE OF j SKIP LOCKED""",
                     (tenant_id,),
                 )
                 row = cur.fetchone()
@@ -132,8 +134,8 @@ class PostgresCloudJobRepository:
                 append_audit_event(
                     cur, tenant_id=tenant_id, action="cloud_discovery.job_started",
                     resource_type="cloud_discovery_job", resource_id=str(row[0]),
-                    authorization_reference=str(row[2]),
-                    event_data={"scan_id": str(row[1]), "worker_id": worker_id,
+                    authorization_reference=row[7],
+                    event_data={"scan_id": str(row[1]), "grant_id": str(row[2]), "worker_id": worker_id,
                                 "attempt": row[5] + 1},
                 )
         scope = row[4] if isinstance(row[4], dict) else json.loads(row[4])
