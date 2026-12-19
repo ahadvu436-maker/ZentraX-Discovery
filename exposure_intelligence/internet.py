@@ -6,6 +6,7 @@ connections. It classifies evidence supplied by an authorized collector/customer
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 from typing import Any, Iterable
 from urllib.parse import urlparse
 import ipaddress
@@ -62,7 +63,9 @@ def analyze_internet_exposure(records: Iterable[dict[str, Any]]) -> dict[str, An
         if key in seen:
             continue
         seen.add(key)
-        asset_id = str(raw.get("asset_id") or f"exposure-{index}")
+        stable_key = "|".join((domain or "", ip_value or "", str(port or "")))
+        stable_id = "exposure-" + hashlib.sha256(stable_key.encode("utf-8")).hexdigest()[:24]
+        asset_id = str(raw.get("asset_id") or stable_id)
         asset = {
             "asset_id": asset_id,
             "domain": domain,
