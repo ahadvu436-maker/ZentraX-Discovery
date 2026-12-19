@@ -14,7 +14,6 @@ import os
 import re
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -48,6 +47,7 @@ class AuthorizationRegistration(BaseModel):
     provider: str = Field(pattern="^(aws|azure|gcp)$")
     scope: list[str] = Field(min_length=1, max_length=200)
     approved_by: str = Field(min_length=2, max_length=200)
+    recorded_by: str = Field(min_length=2, max_length=200)
     valid_from: datetime
     valid_until: datetime
     approval_channel: str = Field(min_length=3, max_length=100)
@@ -55,7 +55,7 @@ class AuthorizationRegistration(BaseModel):
     document_sha256: str
     notes: str | None = Field(default=None, max_length=1000)
 
-    @field_validator("reference", "approved_by", "approval_channel", "source_record_id")
+    @field_validator("reference", "approved_by", "recorded_by", "approval_channel", "source_record_id")
     @classmethod
     def exact_nonblank_text(cls, value: str) -> str:
         if value != value.strip() or not value.strip():
@@ -117,14 +117,14 @@ def register_authorization(
                 (tenant_id, payload.reference, payload.provider,
                  json.dumps(payload.scope), payload.approved_by,
                  _iso(payload.valid_from), _iso(payload.valid_until),
-                 json.dumps(evidence), payload.approved_by),
+                 json.dumps(evidence), payload.recorded_by),
             )
             from backend.app.persistence.postgres_store import _insert_audit
             _insert_audit(
                 conn, tenant_id, "authorization.registered", "authorization",
                 payload.reference, payload.reference,
                 {"provider": payload.provider, "scope": payload.scope,
-                 "approved_by": payload.approved_by,
+                 "approved_by": payload.approved_by, "recorded_by": payload.recorded_by,
                  "document_sha256": payload.document_sha256,
                  "approval_channel": payload.approval_channel},
             )
