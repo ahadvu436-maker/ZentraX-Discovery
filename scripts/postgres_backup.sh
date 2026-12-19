@@ -30,7 +30,7 @@ printf '%s  %s\n' "$digest" "$(basename "$backup_path")" > "$tmp_sum"
 created_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 pg_dump_version="$(pg_dump --version)"
 pg_dump_major="$(printf '%s' "$pg_dump_version" | sed -E 's/.* ([0-9]+)(\..*)?$/\1/')"
-server_major="$(psql "$ZENTRAX_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_setting(''server_version_num'')::int / 10000')"
+server_major="$(psql "$ZENTRAX_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT current_setting('server_version_num')::int / 10000")"
 if [[ "$pg_dump_major" != "$server_major" ]]; then
   echo "pg_dump major version ($pg_dump_major) must match PostgreSQL server major version ($server_major)." >&2
   exit 2
