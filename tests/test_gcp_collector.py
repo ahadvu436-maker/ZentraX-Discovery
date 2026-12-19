@@ -21,6 +21,10 @@ def test_gcp_scope_requires_explicit_unique_project_ids():
     with pytest.raises(ValueError):
         GcpScope(("bad project",)).validate()
     with pytest.raises(ValueError):
+        GcpScope(("short",)).validate()
+    with pytest.raises(ValueError):
+        GcpScope(("invalid-project-",)).validate()
+    with pytest.raises(ValueError):
         GcpScope(("valid-proj", "valid-proj")).validate()
 
 
