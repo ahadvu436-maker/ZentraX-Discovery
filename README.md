@@ -27,7 +27,7 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - Normalized asset inventory and dependency mapping.
 - Backup and disaster-recovery configuration evidence.
 - Rule-based security/resilience gap analysis with evidence references.
-- Evidence-backed JSON/CSV reports and dashboard (dashboard and PDF export remain outstanding).
+- Evidence-backed JSON, CSV and PDF report exports; the production dashboard remains outstanding.
 - Tenant-scoped authentication, audit events, scan scopes and background jobs.
 
 See [Security Core controls and limitations](docs/SECURITY_CORE.md) for role permissions, encryption/secrets setup, rate-limit behavior and production blockers.
