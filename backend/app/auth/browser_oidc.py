@@ -229,8 +229,8 @@ def _active_session(request: Request) -> tuple[dict, dict]:
         raise HTTPException(status_code=503, detail="Browser session store is unavailable")
     if row is None or row["revoked_at"] is not None or row["expires_at"] <= datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="Browser session has been revoked or expired")
-    if str(row["user_id"]) != claims["sub"] or row["role"] != claims["role"]:
-        raise HTTPException(status_code=401, detail="Browser session membership changed")
+    if str(row["user_id"]) != claims["sub"]:
+        raise HTTPException(status_code=401, detail="Browser session user identity changed")
     return claims, dict(row)
 
 
