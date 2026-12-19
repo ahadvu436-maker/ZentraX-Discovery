@@ -121,6 +121,7 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
     jobs = PostgresCloudJobRepository(dsn=DSN)
     with psycopg.connect(DSN) as connection:
         assert connection.execute("SELECT count(*) FROM cloud_discovery_jobs").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM audit_events").fetchone()[0] == 0
     queued = jobs.enqueue(
         tenant_id=tenant_a,
         grant_id="integration-grant-queue-a",
@@ -131,6 +132,29 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
     assert queued["status"] == "queued"
     assert jobs.get(tenant_id=tenant_a, job_id=queued["job_id"])["status"] == "queued"
     assert jobs.get(tenant_id=tenant_b, job_id=queued["job_id"]) is None
+
+    from backend.app.postgres_audit_chain import PostgresAuditChainRepository
+    audit = PostgresAuditChainRepository(dsn=DSN)
+    verified = audit.verify(tenant_id=tenant_a)
+    assert verified["valid"] is True
+    assert verified["checked_events"] == 3
+    events = audit.list_events(tenant_id=tenant_a)
+    assert [event["action"] for event in events] == [
+        "cloud_discovery.job_retry_scheduled",
+        "cloud_discovery.job_started",
+        "cloud_discovery.job_queued",
+    ]
+    assert audit.verify(tenant_id=tenant_b)["checked_events"] == 0
+
+    with psycopg.connect(DSN) as connection:
+        # No tenant context cannot read audit rows.
+        assert connection.execute("SELECT count(*) FROM audit_events").fetchone()[0] == 0
+        connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_a,))
+        with pytest.raises(psycopg.Error, match="append-only"):
+            connection.execute(
+                "UPDATE audit_events SET action='tampered' WHERE tenant_id=%s",
+                (tenant_a,),
+            )
 
     claimed = jobs.claim_next(tenant_id=tenant_a, worker_id="integration-worker-a")
     assert claimed is not None
