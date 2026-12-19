@@ -5,6 +5,7 @@ import json
 import csv
 import io
 import os
+import hashlib
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager, contextmanager
@@ -19,6 +20,11 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
 from backend.app.security.rate_limit import FixedWindowRateLimiter
+from backend.app.security.distributed_rate_limit import (
+    RateLimitBackendUnavailable,
+    RedisFixedWindowRateLimiter,
+)
+import redis
 from backend.app.persistence import postgres_store
 from backend.app.persistence.postgres import (
     PostgresConfigurationError,
@@ -52,10 +58,40 @@ async def lifespan(_: FastAPI):
             raise RuntimeError("PostgreSQL runtime configuration is invalid") from exc
     else:
         init_db()
+
+    redis_url = os.getenv("ZENTRAX_REDIS_URL", "").strip()
+    if os.getenv("ZENTRAX_ENV", "development").lower() == "production" and not redis_url:
+        raise RuntimeError("Production requires ZENTRAX_REDIS_URL; in-process rate limiting is not supported.")
+    if redis_url:
+        try:
+            rate_limiter._redis.ping()
+        except Exception as exc:
+            raise RuntimeError("Configured Redis rate-limit backend is unavailable") from exc
     yield
 
 
-rate_limiter = FixedWindowRateLimiter(limit=int(os.getenv("ZENTRAX_RATE_LIMIT", "120")), window_seconds=60)
+def build_rate_limiter():
+    """Use Redis whenever configured; retain the process-local limiter for local demos only."""
+    limit = int(os.getenv("ZENTRAX_RATE_LIMIT", "120"))
+    window = int(os.getenv("ZENTRAX_RATE_LIMIT_WINDOW_SECONDS", "60"))
+    redis_url = os.getenv("ZENTRAX_REDIS_URL", "").strip()
+    if redis_url:
+        client = redis.Redis.from_url(
+            redis_url,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+            health_check_interval=30,
+            decode_responses=False,
+        )
+        return RedisFixedWindowRateLimiter(
+            redis_client=client, limit=limit, window_seconds=window
+        )
+    if os.getenv("ZENTRAX_ENV", "development").lower() == "production":
+        raise RuntimeError("Production requires ZENTRAX_REDIS_URL.")
+    return FixedWindowRateLimiter(limit=limit, window_seconds=window)
+
+
+rate_limiter = build_rate_limiter()
 
 from backend.app.auth.authorization_admin import router as authorization_admin_router
 
@@ -69,10 +105,22 @@ app.include_router(authorization_admin_router)
 
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
-    """Apply a per-client fixed-window limit to API routes in this demo process."""
+    """Apply a shared Redis limit in configured deployments; fail closed on Redis outages."""
     if request.url.path.startswith("/api/"):
-        client_key = request.client.host if request.client else "unknown"
-        if not rate_limiter.allow(client_key):
+        api_key = request.headers.get("x-api-key", "")
+        if api_key:
+            client_key = "key:" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        else:
+            client_key = "ip:" + (request.client.host if request.client else "unknown")
+        try:
+            allowed = rate_limiter.allow(client_key)
+        except RateLimitBackendUnavailable:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Rate-limit service unavailable"},
+                headers={"Retry-After": "5"},
+            )
+        if not allowed:
             return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
     return await call_next(request)
 
