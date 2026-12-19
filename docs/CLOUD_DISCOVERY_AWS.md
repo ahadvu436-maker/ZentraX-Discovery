@@ -21,21 +21,23 @@ and a server-side AWS role binding.
     "provider": "aws",
     "credential_reference": "vault://tenant-uuid/aws-readonly",
     "role_arn": "arn:aws:iam::123456789012:role/ZentraXReadOnly",
-    "external_id_env": "ZX_TENANT_A_AWS_EXTERNAL_ID"
+    "external_id_secret_arn": "arn:aws:secretsmanager:us-east-1:111122223333:secret:tenant-a-external-id-AbCdEf"
   }
 ]
 ```
 
-The external ID value must be injected into the server environment under the named
-secret variable by the deployment's secret manager. Never commit it, put it in a
-request, or paste it into logs. This repository's environment secret adapter is a
-deployment bridge, not a substitute for a managed secret manager.
+The external ID value is fetched at runtime from the configured AWS Secrets Manager
+secret ARN using the ZentraX workload identity. Grant that identity only
+`secretsmanager:GetSecretValue` on the exact secret ARNs it needs. Never put the
+external ID value in a request, repository, or logs.
 
 The customer role trust policy must trust only the ZentraX workload identity and
-require the customer-provided external ID. The role's permission policy must be
-reviewed and restricted to the exact read-only inventory actions needed by the
-collector. The collector independently verifies that the assumed identity belongs
-to the account recorded in the approved grant.
+require the customer-provided external ID. The ZentraX workload identity needs
+`sts:AssumeRole` only for the configured customer roles, plus narrowly scoped
+`secretsmanager:GetSecretValue` access to the external-ID secret. The customer role's
+permission policy must be reviewed and restricted to the exact read-only inventory
+actions needed by the collector. The collector independently verifies that the
+assumed identity belongs to the account recorded in the approved grant.
 
 ## Request
 
