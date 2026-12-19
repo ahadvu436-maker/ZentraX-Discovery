@@ -10,6 +10,7 @@ from database.postgres_authorization import PostgresCloudAuthorizationRepository
 
 
 DSN = os.getenv("ZENTRAX_POSTGRES_DSN")
+ADMIN_DSN = os.getenv("POSTGRES_ADMIN_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="ZENTRAX_POSTGRES_DSN is not configured")
 
 
@@ -149,10 +150,21 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
     with psycopg.connect(DSN) as connection:
         # No tenant context cannot read audit rows.
         assert connection.execute("SELECT count(*) FROM audit_events").fetchone()[0] == 0
+
+    # Use the migration/admin role to prove the database trigger rejects mutation,
+    # independently of the runtime role's missing UPDATE/DELETE privileges.
+    with psycopg.connect(ADMIN_DSN or DSN) as connection:
         connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_a,))
         with pytest.raises(psycopg.Error, match="append-only"):
             connection.execute(
                 "UPDATE audit_events SET action='tampered' WHERE tenant_id=%s",
+                (tenant_a,),
+            )
+        connection.rollback()
+        connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_a,))
+        with pytest.raises(psycopg.Error, match="append-only"):
+            connection.execute(
+                "DELETE FROM audit_events WHERE tenant_id=%s",
                 (tenant_a,),
             )
 
