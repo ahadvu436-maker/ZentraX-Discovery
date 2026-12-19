@@ -1,0 +1,16 @@
+[Unit]
+Description=ZentraX encrypted PostgreSQL off-site backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=zentrax-backup
+Group=zentrax-backup
+EnvironmentFile=/etc/zentrax/backup.env
+ExecStart=/opt/zentrax/scripts/postgres_backup_offsite.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/zentrax-backup
