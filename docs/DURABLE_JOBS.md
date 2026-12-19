@@ -21,3 +21,13 @@ The SQLite adapter remains for local/demo development. The PostgreSQL adapter is
 ## Integration
 
 The scan API should enqueue an authorized scan request and return a job ID. A trusted worker should call the existing read-only orchestration service, persist findings/evidence and update dashboard status. Every recurring occurrence must revalidate customer authorization and scope.
+
+
+## Asynchronous cloud scan execution
+
+- `POST /api/v1/cloud-scan-jobs` accepts an exact provider scope and queues a tenant-scoped `cloud_scan` job. It requires PostgreSQL mode and the normal tenant API key + scan-create permission.
+- `GET /api/v1/cloud-scan-jobs/{job_id}` returns tenant-scoped job status without exposing the stored payload.
+- Run a separate worker process with `python -m backend.app.jobs.worker`. Configure `ZENTRAX_WORKER_ID` and a comma-separated, explicitly assigned `ZENTRAX_WORKER_TENANT_IDS`. Use a restricted PostgreSQL runtime role; do not run the worker as a database superuser or table owner.
+- The worker accepts only the allow-listed `cloud_scan` job type, validates provider and exact scope, and calls the unified orchestrator. The orchestrator rechecks the tenant's active authorization record and cloud identity before contacting a provider. Provider credentials are resolved server-side and are never accepted in the job payload.
+- Worker leases are renewed while a scan runs. Successful scan persistence uses the job UUID as the scan UUID, so a worker crash after persistence but before queue acknowledgement can be recovered idempotently. Authorization/scope errors are terminal; transient failures use bounded retries.
+- This is a first operational worker implementation, not a proof of production reliability. Live AWS/Azure/GCP credentials, real customer approvals, worker crash/restart tests, multi-worker contention/load, long-running provider timeouts, alerting, dead-letter administration and deployment supervision remain NOT TESTED.
