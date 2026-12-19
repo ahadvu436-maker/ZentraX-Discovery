@@ -183,3 +183,44 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
                 (tenant_a,),
             )
 
+
+
+def test_real_postgres_external_audit_anchor_registry_is_tenant_scoped():
+    from datetime import timedelta
+    from backend.app.audit_anchor import PostgresAuditAnchorRepository
+    from backend.app.postgres_audit_chain import append_audit_event
+
+    tenant_a = "11111111-1111-4111-8111-111111111111"
+    tenant_b = "22222222-2222-4222-8222-222222222222"
+    with psycopg.connect(DSN) as connection:
+        assert connection.execute("SELECT count(*) FROM audit_external_anchors").fetchone()[0] == 0
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_a,))
+            event = append_audit_event(
+                cursor, tenant_id=tenant_a, action="integration.anchor_test",
+                resource_type="test", resource_id="external-anchor-test",
+                authorization_reference="customer-approved-integration-test",
+                event_data={"test": True},
+            )
+
+    repo = PostgresAuditAnchorRepository(dsn=DSN)
+    head = {
+        "event_id": event["id"], "event_hash": event["event_hash"],
+        "previous_hash": event["previous_hash"], "created_at": event["created_at"],
+    }
+    saved = repo.save_anchor(
+        tenant_id=tenant_a, head=head,
+        stored={
+            "bucket": "integration-immutable-bucket",
+            "key": f"zentrax-audit/v1/{tenant_a}/{event['id']}/{event['event_hash']}.json",
+            "version_id": "integration-version-1",
+            "etag": '"integration-etag"',
+            "retention_until": datetime.now(timezone.utc) + timedelta(days=365),
+        },
+    )
+    assert saved["anchor_id"]
+    assert repo.list_anchors(tenant_id=tenant_a)[0]["event_hash"] == event["event_hash"]
+    assert repo.list_anchors(tenant_id=tenant_b) == []
+
+    with psycopg.connect(DSN) as connection:
+        assert connection.execute("SELECT count(*) FROM audit_external_anchors").fetchone()[0] == 0
