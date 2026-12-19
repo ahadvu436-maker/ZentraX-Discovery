@@ -223,3 +223,44 @@ def test_fastapi_scan_endpoints_use_postgres_repository(monkeypatch):
             f"/api/v1/scans/{scan_id}", headers={"X-API-Key": key_b}
         )
         assert hidden.status_code == 404
+
+
+
+def test_postgres_durable_queue_has_atomic_leases_and_tenant_isolation(monkeypatch):
+    from backend.app.jobs.postgres_queue import (
+        PostgresJobQueueError, cancel, claim, enqueue, finish, heartbeat,
+    )
+
+    monkeypatch.setenv("ZENTRAX_DATABASE_URL", RUNTIME_DSN)
+    job_id = enqueue(
+        tenant_id=TENANT_A, job_type="test_scan",
+        payload={"provider": "demo", "scope": ["test-only"]}, max_attempts=2,
+    )
+
+    # A different tenant cannot see or claim the queued job.
+    assert claim(tenant_id=TENANT_B, worker_id="worker-b") is None
+    job = claim(tenant_id=TENANT_A, worker_id="worker-a", lease_seconds=30)
+    assert job is not None
+    assert job["id"] == job_id
+    assert job["tenant_id"] == TENANT_A
+    assert job["payload"] == {"provider": "demo", "scope": ["test-only"]}
+    assert job["attempts"] == 1
+
+    # Tenant and worker identity are both required for lease operations.
+    with pytest.raises(PostgresJobQueueError):
+        heartbeat(tenant_id=TENANT_B, job_id=job_id, worker_id="worker-a")
+    with pytest.raises(PostgresJobQueueError):
+        finish(tenant_id=TENANT_A, job_id=job_id, worker_id="worker-b", success=True)
+
+    heartbeat(tenant_id=TENANT_A, job_id=job_id, worker_id="worker-a", lease_seconds=30)
+    finish(tenant_id=TENANT_A, job_id=job_id, worker_id="worker-a", success=True)
+    assert claim(tenant_id=TENANT_A, worker_id="worker-a") is None
+
+    queued_id = enqueue(tenant_id=TENANT_A, job_type="cancel_test", payload={})
+    cancel(tenant_id=TENANT_A, job_id=queued_id)
+    with pytest.raises(PostgresJobQueueError):
+        cancel(tenant_id=TENANT_A, job_id=queued_id)
+
+    # RLS must hide queue records when no tenant context is established.
+    with psycopg.connect(RUNTIME_DSN) as conn:
+        assert conn.execute("SELECT id FROM discovery_jobs").fetchall() == []
