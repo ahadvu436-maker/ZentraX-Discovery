@@ -12,9 +12,11 @@ This increment adds a tenant-tagged persistent queue and recurring schedule mate
 
 A trusted worker must authenticate its service identity, dispatch only an allow-list of job types, validate tenant ownership, re-check the active authorization registry and exact customer-approved scope immediately before every scan, obtain credentials only from server-side provider credential chains, and persist evidence/results/audit events transactionally. A queued job is not proof of customer authorization. Never place credentials or tokens in job payloads.
 
-## Deployment limitation
+## PostgreSQL production adapter foundation
 
-This SQLite adapter is for local/demo development only. It is not a production distributed queue and does not provide PostgreSQL RLS, cross-host coordination, production retention or monitoring. Before production, implement the same contract on PostgreSQL with tenant RLS and transaction-safe row claiming, or use a reviewed managed queue. Run concurrency, failover, tenant-isolation and recovery tests before live use. Do not connect customer accounts through this adapter.
+`backend.app.jobs.postgres_queue` and migration `005_distributed_jobs.sql` add a PostgreSQL-backed queue table with forced tenant RLS, transaction-scoped tenant context, `FOR UPDATE SKIP LOCKED` claims, worker leases, bounded attempts, retry delay, heartbeat, finish and cancellation. Workers claim jobs for an explicit tenant; they must authenticate their service identity and revalidate customer approval and exact scope before any provider call. The PostgreSQL RLS integration suite now exercises queue isolation and lease ownership using the restricted CI runtime role.
+
+The SQLite adapter remains for local/demo development. The PostgreSQL adapter is a persistence/lease foundation, not a complete production worker service: API enqueue wiring, authenticated worker process, schedule persistence/materialization, dead-letter operations, metrics, operational alerts, multi-worker load/failover testing and live deployment configuration remain open. Do not connect customer accounts through the SQLite adapter or treat this increment as production-ready.
 
 ## Integration
 
