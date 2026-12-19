@@ -7,6 +7,7 @@ boto3 session; do not put credentials in source files or request them in chat.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any, Callable
 
 
@@ -33,8 +34,15 @@ class AwsScope:
             raise ValueError(
                 f"Provide between 1 and {MAX_AUTHORIZED_REGIONS} explicitly authorized AWS regions."
             )
-        if any(not isinstance(r, str) or not r or len(r) > 32 for r in regions):
+        if any(
+            not isinstance(region, str)
+            or len(region) > 32
+            or re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-\\d", region) is None
+            for region in regions
+        ):
             raise ValueError("Invalid AWS region in authorized scope.")
+        if len(set(regions)) != len(regions):
+            raise ValueError("Duplicate AWS regions are not allowed.")
 
 
 class AwsDiscoveryCollector:
