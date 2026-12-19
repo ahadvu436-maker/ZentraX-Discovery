@@ -67,6 +67,14 @@ def test_two_tenants_are_isolated_across_all_scan_resources(monkeypatch, tmp_pat
         assert client.get(f"/api/v1/scans/{scan_a}/report", headers=headers_a).status_code == 200
         assert client.get(f"/api/v1/scans/{scan_b}/report", headers=headers_b).status_code == 200
 
+        # New evidence-backed analysis endpoints remain tenant-scoped.
+        for suffix in ("analysis/dependencies", "analysis/backup", "analysis/risks"):
+            own_analysis = client.get(f"/api/v1/scans/{scan_a}/{suffix}", headers=headers_a)
+            foreign_analysis = client.get(f"/api/v1/scans/{scan_a}/{suffix}", headers=headers_b)
+            assert own_analysis.status_code == 200
+            assert foreign_analysis.status_code == 404
+            assert "limitations" in own_analysis.json()
+
         # Both audit streams must contain exactly their own scan creation event.
         audit_a = client.get("/api/v1/audit", headers=headers_a)
         audit_b = client.get("/api/v1/audit", headers=headers_b)
