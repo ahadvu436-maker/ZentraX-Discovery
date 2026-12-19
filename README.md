@@ -11,9 +11,15 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - AWS read-only collector implemented for EC2 instances, VPCs, subnets, security groups, EBS volumes, RDS, S3 bucket metadata, AWS Backup plans, vaults and recovery-point metadata.
 - AWS collector verifies that the active credentials resolve to the explicitly authorized 12-digit AWS account before collecting.
 - AWS collector reports service-level collection errors and known coverage limitations.
-- Unit tests cover scope validation, account mismatch rejection, inventory normalization and partial collection errors. Run them locally with `pip install -r requirements-cloud.txt && pytest -q`.
+- Evidence-backed dependency mapper: explicit resource references only, unresolved references and transitive blast-radius counts.
+- Backup/DR posture analyzer: deterministic checks for backup schedule evidence, explicit encryption-off and unhealthy recovery-point status; it never claims restore success.
+- Deterministic risk engine: evidence-carrying findings for public exposure, encryption, unhealthy status, dependency blast radius and backup findings.
+- Seven industry assessment overlays (small business, medium business, enterprise, finance, healthcare, government and critical infrastructure); mandatory security controls cannot be weakened by a profile.
+- Tenant-scoped API analysis routes for dependency, backup and risk assessment, plus CSV report export.
+- PostgreSQL baseline migration with tenant-owned tables and row-level security policies; SQLite remains the active demo database.
+- Unit tests cover scope validation, account mismatch rejection, inventory normalization, analysis engines, profile guardrails and API tenant boundaries. Run with `pip install -r requirements-cloud.txt && pytest -q`.
 
-**Not implemented yet:** on-prem collectors, full production tenant isolation verification and identity lifecycle, PostgreSQL migration, background scan workers, production dashboard, dependency graph from live provider data, and production-grade evidence-backed risk analysis.
+**Still not complete:** live AWS/Azure/GCP account validation, on-prem collectors, PostgreSQL runtime integration and migration runner, background scan workers/scheduling, OIDC/SSO and MFA, per-user identity lifecycle/RBAC, managed secrets and key rotation integration, distributed rate limiting, durable tamper-evident audit storage, production dashboard, PDF export, live provider dependency enrichment, independent security review and deployment.
 
 ## Planned MVP capabilities
 
@@ -21,7 +27,7 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - Normalized asset inventory and dependency mapping.
 - Backup and disaster-recovery configuration evidence.
 - Rule-based security/resilience gap analysis with evidence references.
-- Evidence-backed JSON/Markdown reports and dashboard.
+- Evidence-backed JSON/CSV reports and dashboard (dashboard and PDF export remain outstanding).
 - Tenant-scoped authentication, audit events, scan scopes and background jobs.
 
 See [Security Core controls and limitations](docs/SECURITY_CORE.md) for role permissions, encryption/secrets setup, rate-limit behavior and production blockers.
@@ -40,7 +46,7 @@ A missing asset or collection error is not proof that a resource does not exist.
 - PostgreSQL-ready data layer (SQLite is currently used by the local demo).
 - Read-only collector abstraction and synthetic demo provider.
 - Independent provider connectors with explicit authorization scope.
-- Planned asset normalization, dependency graph, backup evidence, risk rules and report generation.
+- Asset normalization, conservative dependency graph, backup evidence analysis, deterministic risk rules, industry overlays and CSV export are implemented as early modules; live validation and production integration remain outstanding.
 - Production tenant isolation, managed secrets, audit retention and hardened deployment remain required before customer production use.
 
 ## Quick start: local demo
@@ -57,7 +63,7 @@ Open http://127.0.0.1:8000/docs
 ## Cloud connector dependencies and tests
 
 ```bash
-pip install -r requirements-aws.txt
+pip install -r requirements-cloud.txt
 pytest -q
 ```
 
