@@ -1,15 +1,12 @@
-"""Single-tenant worker for durable read-only cloud discovery jobs.
-
-Run one worker process per tenant with ZENTRAX_WORKER_TENANT_ID configured.
-"""
+"""Single-tenant worker for durable read-only cloud discovery jobs."""
 from __future__ import annotations
 
 import os
 import socket
+import threading
 import time
 from uuid import UUID
 
-from backend.app.cloud_authorization import CloudAuthorizationError
 from backend.app.cloud_scan_service import run_persisted_authorized_cloud_discovery
 from backend.app.postgres_authorization import PostgresCloudAuthorizationRepository
 from backend.app.postgres_scan_repository import PostgresCloudScanRepository
@@ -24,8 +21,27 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
     job = jobs.claim_next(tenant_id=tenant_id, worker_id=worker_id)
     if job is None:
         return False
-    scope = job["scope"]
+
+    stop_heartbeat = threading.Event()
+    lease_lost = threading.Event()
+
+    def heartbeat() -> None:
+        while not stop_heartbeat.wait(120):
+            try:
+                if not jobs.renew_lease(
+                    tenant_id=tenant_id, job_id=job["job_id"], worker_id=worker_id
+                ):
+                    lease_lost.set()
+                    return
+            except Exception:
+                # A transient DB outage must not silently extend a lease.
+                lease_lost.set()
+                return
+
+    heartbeat_thread = threading.Thread(target=heartbeat, daemon=True)
+    heartbeat_thread.start()
     try:
+        scope = job["scope"]
         result = run_persisted_authorized_cloud_discovery(
             tenant_id=tenant_id,
             grant_id=job["grant_id"],
@@ -37,17 +53,32 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
             subscription_ids=tuple(scope.get("subscription_ids") or ()),
             project_ids=tuple(scope.get("project_ids") or ()),
         )
+        if lease_lost.is_set() or not jobs.renew_lease(
+            tenant_id=tenant_id, job_id=job["job_id"], worker_id=worker_id
+        ):
+            lease_lost.set()
+            return True
+
         status = PostgresCloudScanRepository().complete_queued_scan(
             tenant_id=tenant_id, scan_id=job["scan_id"],
             provider=job["provider"], scope=scope, result=result,
         )
-        jobs.complete(tenant_id=tenant_id, job_id=job["job_id"],
-                      scan_id=job["scan_id"], status=status)
+        jobs.complete(
+            tenant_id=tenant_id, job_id=job["job_id"],
+            scan_id=job["scan_id"], status=status, worker_id=worker_id,
+        )
     except Exception:
-        retry = job["attempts"] < job["max_attempts"]
-        jobs.fail(tenant_id=tenant_id, job_id=job["job_id"],
-                  scan_id=job["scan_id"], error_code="cloud_discovery_execution_failed",
-                  retry=retry)
+        if not lease_lost.is_set():
+            retry = job["attempts"] < job["max_attempts"]
+            jobs.fail(
+                tenant_id=tenant_id, job_id=job["job_id"],
+                scan_id=job["scan_id"],
+                error_code="cloud_discovery_execution_failed",
+                retry=retry, worker_id=worker_id,
+            )
+    finally:
+        stop_heartbeat.set()
+        heartbeat_thread.join(timeout=2)
     return True
 
 
