@@ -26,7 +26,7 @@ pg_dump --format=custom --no-owner --no-acl --compress=6 \
 # A successful pg_dump exit alone is not enough: parse the archive before publishing it.
 pg_restore --list "$tmp_dump" >/dev/null
 digest="$(sha256sum "$tmp_dump" | awk '{print $1}')"
-printf '%s  %s\\n' "$digest" "$(basename "$backup_path")" > "$tmp_sum"
+printf '%s  %s\n' "$digest" "$(basename "$backup_path")" > "$tmp_sum"
 created_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 pg_dump_version="$(pg_dump --version)"
 database_name="$(psql "$ZENTRAX_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database()')"
