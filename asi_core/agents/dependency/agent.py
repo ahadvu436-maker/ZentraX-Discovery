@@ -27,25 +27,22 @@ class DependencyAgent:
             if source == target:
                 findings.append(Finding("DEPENDENCY_SELF_REFERENCE", "medium", "Asset depends on itself",
                     "A self-referential dependency may indicate malformed inventory data.", (edge_ref,), "high"))
-        # Bounded DFS identifies cycles in the supplied graph only.
-        visiting, visited, cycle_nodes = set(), set(), set()
-        def visit(node):
-            if node in visiting:
-                cycle_nodes.add(node)
-                return
-            if node in visited:
-                return
-            visiting.add(node)
+        # Kahn's algorithm detects cycle participants without recursive stack growth.
+        from collections import deque
+        indegree = {node: 0 for node in ids}
+        for source, targets in adjacency.items():
+            for target in targets:
+                indegree[target] += 1
+        queue = deque(node for node, degree in indegree.items() if degree == 0)
+        removed = 0
+        while queue:
+            node = queue.popleft()
+            removed += 1
             for child in adjacency.get(node, []):
-                if child in visiting:
-                    cycle_nodes.update((node, child))
-                else:
-                    visit(child)
-            visiting.remove(node)
-            visited.add(node)
-        if len(ids) <= 5000:
-            for node in ids:
-                visit(node)
+                indegree[child] -= 1
+                if indegree[child] == 0:
+                    queue.append(child)
+        cycle_nodes = {node for node, degree in indegree.items() if degree > 0}
         for node in sorted(cycle_nodes):
             findings.append(Finding("DEPENDENCY_CYCLE", "medium", "Dependency cycle detected",
                 "A cycle exists in the supplied directed dependency graph; confirm whether it reflects a real dependency.", (node,), "medium"))
