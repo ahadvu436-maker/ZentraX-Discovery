@@ -1,0 +1,4 @@
+-r requirements-aws.txt
+azure-identity>=1.17,<2
+azure-mgmt-resourcegraph>=8,<10
+google-cloud-asset>=3.26,<4
