@@ -94,6 +94,7 @@ def build_rate_limiter():
 rate_limiter = build_rate_limiter()
 
 from backend.app.auth.authorization_admin import router as authorization_admin_router
+from backend.app.auth.browser_oidc import router as browser_oidc_router
 
 app = FastAPI(
     title="ZentraX Discovery API",
