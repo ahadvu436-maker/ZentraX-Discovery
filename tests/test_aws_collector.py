@@ -47,15 +47,21 @@ class FakeSession:
 
 def make_session():
     return FakeSession({
-        "ec2": FakeClient(pages=[{"Reservations": [{"Instances": [{
-            "InstanceId": "i-demo",
-            "State": {"Name": "running"},
-            "InstanceType": "t3.micro",
-            "VpcId": "vpc-demo",
-            "SubnetId": "subnet-demo",
-            "Tags": [{"Key": "Name", "Value": "demo-web"}],
-            "SecurityGroups": [{"GroupId": "sg-demo"}],
-        }]}]}]),
+        "ec2": FakeClient(pages=[{
+            "Reservations": [{"Instances": [{
+                "InstanceId": "i-demo",
+                "State": {"Name": "running"},
+                "InstanceType": "t3.micro",
+                "VpcId": "vpc-demo",
+                "SubnetId": "subnet-demo",
+                "Tags": [{"Key": "Name", "Value": "demo-web"}],
+                "SecurityGroups": [{"GroupId": "sg-demo"}],
+            }]}],
+            "Vpcs": [{"VpcId": "vpc-demo", "CidrBlock": "10.0.0.0/16", "State": "available", "IsDefault": False}],
+            "Subnets": [{"SubnetId": "subnet-demo", "VpcId": "vpc-demo", "CidrBlock": "10.0.1.0/24", "AvailabilityZone": "us-east-1a", "AvailableIpAddressCount": 250, "MapPublicIpOnLaunch": False, "State": "available"}],
+            "SecurityGroups": [{"GroupId": "sg-demo", "GroupName": "web", "VpcId": "vpc-demo", "Description": "demo group", "IpPermissions": [], "IpPermissionsEgress": []}],
+            "Volumes": [{"VolumeId": "vol-demo", "State": "in-use", "Size": 20, "VolumeType": "gp3", "Encrypted": True, "KmsKeyId": "kms-demo", "AvailabilityZone": "us-east-1a", "Attachments": [{"InstanceId": "i-demo"}]}],
+        }]),
         "rds": FakeClient(pages=[{"DBInstances": [{
             "DBInstanceIdentifier": "demo-db",
             "DBInstanceArn": "arn:aws:rds:us-east-1:123456789012:db:demo-db",
@@ -112,11 +118,20 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     result = collector.collect()
 
     by_type = {asset["asset_type"]: asset for asset in result["assets"]}
-    assert set(by_type) == {"compute_instance", "database_instance", "storage_bucket"}
+    assert set(by_type) == {
+        "compute_instance", "database_instance", "storage_bucket",
+        "virtual_network", "network_subnet", "network_security_group",
+        "block_storage_volume",
+    }
     assert by_type["compute_instance"]["name"] == "demo-web"
     assert by_type["compute_instance"]["observed"]["security_group_ids"] == ["sg-demo"]
     assert by_type["database_instance"]["observed"]["storage_encrypted"] is True
     assert by_type["storage_bucket"]["resource_id"] == "arn:aws:s3:::demo-bucket"
+    assert by_type["virtual_network"]["observed"]["cidr_block"] == "10.0.0.0/16"
+    assert by_type["network_subnet"]["observed"]["vpc_id"] == "vpc-demo"
+    assert by_type["network_security_group"]["observed"]["vpc_id"] == "vpc-demo"
+    assert by_type["block_storage_volume"]["observed"]["encrypted"] is True
+    assert by_type["block_storage_volume"]["observed"]["attached_instance_ids"] == ["i-demo"]
     assert result["collection_errors"] == []
     assert ("ec2", {"region_name": "us-east-1"}) in session.calls
     assert ("rds", {"region_name": "us-east-1"}) in session.calls
@@ -156,5 +171,8 @@ def test_collector_uses_only_read_only_inventory_operations():
         session.clients["ec2"].paginator_names
         + session.clients["rds"].paginator_names
     )
-    assert operations == ["describe_instances", "describe_db_instances"]
-    assert all("describe" in operation for operation in operations)
+    assert operations == [
+        "describe_instances", "describe_vpcs", "describe_subnets",
+        "describe_security_groups", "describe_volumes", "describe_db_instances",
+    ]
+    assert all(operation.startswith("describe_") for operation in operations)
