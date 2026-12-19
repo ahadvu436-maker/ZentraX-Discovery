@@ -37,9 +37,11 @@ def test_unified_orchestrator_composes_inventory_dependency_backup_and_risk(monk
         calls.update(kwargs)
         return provider_result
 
+    verified = {}
+    monkeypatch.setattr(mvp_orchestrator, "verify_registered_authorization", lambda **kwargs: verified.update(kwargs))
     monkeypatch.setattr(mvp_orchestrator, "run_authorized_cloud_discovery", fake_collect)
     result = mvp_orchestrator.run_unified_discovery(
-        provider="AWS", authorization_reference="CHANGE-123",
+        provider="AWS", tenant_id="tenant-a", authorization_reference="CHANGE-123",
         account_id="123456789012", regions=("us-east-1",),
     )
 
@@ -52,9 +54,14 @@ def test_unified_orchestrator_composes_inventory_dependency_backup_and_risk(monk
     assert result["backup_analysis"]["backup_asset_count"] == 1
     assert calls["provider"] == "aws"
     assert calls["account_id"] == "123456789012"
+    assert verified == {
+        "tenant_id": "tenant-a", "reference": "CHANGE-123",
+        "provider": "aws", "requested_scope": ("123456789012", "us-east-1"),
+    }
 
 
 def test_unified_orchestrator_marks_collection_errors_as_partial(monkeypatch):
+    monkeypatch.setattr(mvp_orchestrator, "verify_registered_authorization", lambda **kwargs: None)
     monkeypatch.setattr(
         mvp_orchestrator, "run_authorized_cloud_discovery",
         lambda **kwargs: {
@@ -64,7 +71,7 @@ def test_unified_orchestrator_marks_collection_errors_as_partial(monkeypatch):
         },
     )
     result = mvp_orchestrator.run_unified_discovery(
-        provider="gcp", authorization_reference="AUTH-456",
+        provider="gcp", tenant_id="tenant-a", authorization_reference="AUTH-456",
         project_ids=("sample-project",),
     )
     assert result["status"] == "partial"
@@ -78,7 +85,7 @@ def test_unified_orchestrator_marks_collection_errors_as_partial(monkeypatch):
 def test_unified_orchestrator_rejects_invalid_provider_or_authorization(provider, reference):
     with pytest.raises(ValueError):
         mvp_orchestrator.run_unified_discovery(
-            provider=provider, authorization_reference=reference,
+            provider=provider, tenant_id="tenant-a", authorization_reference=reference,
             account_id="123456789012", regions=("us-east-1",),
         )
 
