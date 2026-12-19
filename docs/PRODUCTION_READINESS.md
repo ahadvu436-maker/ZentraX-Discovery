@@ -20,6 +20,15 @@ This is the single tracking plan for completing the product. Status is evidence-
 - [ ] Live OIDC identity-provider and provider-specific MFA behavior is NOT TESTED.
 - [ ] Production deployment, independent penetration test and disaster-recovery exercise are NOT TESTED.
 
+## Latest engineering progress
+
+- Shared product API request-identity dependency added on the development branch. Product routes that use the existing `tenant` and `require_permission` dependencies can now authenticate either a server-validated browser session or a retained service API key.
+- Browser-session authorization now uses the current database membership role rather than requiring the role claim embedded at login to remain unchanged. A changed/invalid browser cookie does not silently downgrade to API-key authentication.
+- Added focused tests for live-role use, invalid-cookie downgrade rejection and service-key compatibility.
+- Commit sequence: `d109e8e`, `9777b28`, `34b0c06`, `0d33d90`, `077bbf8`, `24795af`, `296064a`, `f39c232`.
+- CI for current head `f39c232b02bdda885a9830bde6f14a5b29ba5ca2` was queued when recorded; test outcome is NOT YET VERIFIED.
+- Remaining identity work: route-by-route audit (including admin routers and every protected endpoint), full RBAC negative tests, browser CSRF review, invitation/provisioning, refresh/recovery policy and end-to-end dashboard session flow.
+
 ## Workstreams and acceptance criteria
 
 ### A. Identity, authentication and account lifecycle
