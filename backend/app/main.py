@@ -325,3 +325,8 @@ def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permis
     with connect() as db:
         rows = db.execute("SELECT action, resource_id, created_at, details_json FROM audit_events WHERE tenant_id=? ORDER BY created_at DESC LIMIT 100", (tenant_id,)).fetchall()
     return [{"action": r["action"], "resource_id": r["resource_id"], "created_at": r["created_at"], "details": json.loads(r["details_json"])} for r in rows]
+
+
+# Tenant-authenticated external-model assistant endpoint.
+from backend.app.asi_api import router as asi_router
+app.include_router(asi_router)
