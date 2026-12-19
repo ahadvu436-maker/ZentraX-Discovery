@@ -17,6 +17,9 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
 from backend.app.security.rate_limit import FixedWindowRateLimiter
+from dependency_engine.mapper import build_dependency_map
+from backup_discovery.analyzer import analyze_backup_assets
+from risk_analysis.engine import analyze_risks
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
@@ -231,6 +234,37 @@ def get_findings(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depen
     with connect() as db:
         rows = db.execute("SELECT * FROM findings WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
     return [{"id": r["id"], "severity": r["severity"], "title": r["title"], "description": r["description"], "evidence": json.loads(r["evidence_json"]), "recommendation": r["recommendation"]} for r in rows]
+
+def _scan_analysis_assets(scan_id: str, tenant_id: str) -> tuple[list[dict], list[dict]]:
+    require_scan_access(scan_id, tenant_id)
+    with connect() as db:
+        asset_rows = db.execute("SELECT * FROM assets WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
+        edge_rows = db.execute("SELECT source_asset_id, target_asset_id, relationship FROM dependencies WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
+    assets = [{"id": row["id"], "name": row["name"], "type": row["asset_type"], "category": row["asset_type"], "provider": row["provider"], "region": row["region"], "metadata": json.loads(row["metadata_json"])} for row in asset_rows]
+    for asset in assets:
+        asset["depends_on"] = [edge["target_asset_id"] for edge in edge_rows if edge["source_asset_id"] == asset["id"]]
+    return assets, [dict(edge) for edge in edge_rows]
+
+
+@app.get("/api/v1/scans/{scan_id}/analysis/dependencies")
+def get_dependency_analysis(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> dict:
+    assets, _ = _scan_analysis_assets(scan_id, tenant_id)
+    return build_dependency_map(assets)
+
+
+@app.get("/api/v1/scans/{scan_id}/analysis/backup")
+def get_backup_analysis(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> dict:
+    assets, _ = _scan_analysis_assets(scan_id, tenant_id)
+    return analyze_backup_assets(assets)
+
+
+@app.get("/api/v1/scans/{scan_id}/analysis/risks")
+def get_risk_analysis(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_READ))) -> dict:
+    assets, _ = _scan_analysis_assets(scan_id, tenant_id)
+    graph = build_dependency_map(assets)
+    backup = analyze_backup_assets(assets)
+    return analyze_risks(assets, graph, backup)
+
 
 @app.get("/api/v1/scans/{scan_id}/report")
 def get_report(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> dict:
