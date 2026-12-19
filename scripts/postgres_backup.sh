@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Create and verify a portable custom-format PostgreSQL backup.
 set -Eeuo pipefail
+umask 077
 
 : "${ZENTRAX_POSTGRES_DSN:?Set ZENTRAX_POSTGRES_DSN to the source PostgreSQL connection string}"
 if [[ $# -ne 1 ]]; then
