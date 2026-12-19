@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const base = process.env.ZENTRAX_API_BASE_URL?.replace(/\\/$/, "");
+  const base = process.env.ZENTRAX_API_BASE_URL?.replace(/\/+$/, "");
   const key = request.headers.get("x-api-key");
   if (!base) return NextResponse.json({ detail: "Dashboard API is not configured on the server." }, { status: 503 });
   if (!key) return NextResponse.json({ detail: "Tenant API key is required." }, { status: 401 });
