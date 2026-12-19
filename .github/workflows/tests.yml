@@ -104,6 +104,7 @@ jobs:
           bash -n scripts/postgres_wal_restore.sh
           bash -n scripts/postgres_backup_offsite.sh
           bash -n scripts/postgres_backup_healthcheck.sh
+          bash -n scripts/postgres_physical_restore.sh
           ZENTRAX_POSTGRES_DSN="$POSTGRES_ADMIN_DSN" bash scripts/postgres_backup.sh "$BACKUP_PATH"
           createdb --maintenance-db="$POSTGRES_ADMIN_DSN" zentrax_restore
           ZENTRAX_RESTORE_DSN="$RESTORE_DSN" ZENTRAX_RESTORE_CONFIRM=YES \
@@ -115,6 +116,7 @@ jobs:
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_class WHERE relname='assets' AND relrowsecurity AND relforcerowsecurity")" = "1"
           test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_trigger WHERE tgname='audit_events_no_update' AND NOT tgisinternal")" = "1"
           echo "Backup checksum, archive integrity, restored tenant data, RLS flags, and append-only trigger verified."
+          pytest -q tests/test_postgres_physical_restore.py
           ZENTRAX_POSTGRES_DSN="$RESTORE_DSN" python - <<'PY'
           from backend.app.postgres_audit_chain import PostgresAuditChainRepository
           repo = PostgresAuditChainRepository()
