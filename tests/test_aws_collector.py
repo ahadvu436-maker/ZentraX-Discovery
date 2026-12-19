@@ -12,7 +12,7 @@ class FakePaginator:
     def __init__(self, pages):
         self.pages = pages
 
-    def paginate(self):
+    def paginate(self, **kwargs):
         return iter(self.pages)
 
 
@@ -75,6 +75,11 @@ def make_session():
             "DBSubnetGroup": {"VpcId": "vpc-demo"},
         }]}]),
         "s3": FakeClient(buckets=[{"Name": "demo-bucket"}]),
+        "backup": FakeClient(pages=[
+            {"BackupPlansList": [{"BackupPlanId": "plan-1", "BackupPlanArn": "arn:aws:backup:us-east-1:123456789012:backup-plan:plan-1", "BackupPlanName": "daily"}]},
+            {"BackupVaultList": [{"BackupVaultName": "vault-1", "BackupVaultArn": "arn:aws:backup:us-east-1:123456789012:backup-vault:vault-1", "NumberOfRecoveryPoints": 1, "Locked": False}]},
+            {"RecoveryPoints": [{"RecoveryPointArn": "arn:aws:backup:us-east-1:123456789012:recovery-point:rp-1", "Status": "COMPLETED", "ResourceArn": "arn:aws:ec2:us-east-1:123456789012:volume/vol-demo", "IsEncrypted": True}]},
+        ]),
     })
 
 
@@ -120,7 +125,8 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
 
     by_type = {asset["asset_type"]: asset for asset in result["assets"]}
     assert set(by_type) == {
-        "compute_instance", "database_instance", "storage_bucket",
+        "compute_instance", "database_instance", "storage_bucket", "backup_plan",
+        "backup_vault", "backup_recovery_point",
         "virtual_network", "network_subnet", "network_security_group",
         "block_storage_volume",
     }
@@ -133,6 +139,9 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     assert by_type["network_security_group"]["observed"]["vpc_id"] == "vpc-demo"
     assert by_type["block_storage_volume"]["observed"]["encrypted"] is True
     assert by_type["block_storage_volume"]["observed"]["attached_instance_ids"] == ["i-demo"]
+    assert by_type["backup_plan"]["name"] == "daily"
+    assert by_type["backup_vault"]["observed"]["number_of_recovery_points"] == 1
+    assert by_type["backup_recovery_point"]["observed"]["is_encrypted"] is True
     assert result["collection_errors"] == []
     assert ("ec2", {"region_name": "us-east-1"}) in session.calls
     assert ("rds", {"region_name": "us-east-1"}) in session.calls
@@ -161,6 +170,7 @@ def test_collection_error_is_reported_without_claiming_resource_absence():
     assert {asset["asset_type"] for asset in result["assets"]} == {
         "database_instance", "storage_bucket", "virtual_network",
         "network_subnet", "network_security_group", "block_storage_volume",
+        "backup_plan", "backup_vault", "backup_recovery_point",
     }
 
 
@@ -182,3 +192,7 @@ def test_collector_uses_only_read_only_inventory_operations():
         "describe_security_groups", "describe_volumes", "describe_db_instances",
     ]
     assert all(operation.startswith("describe_") for operation in operations)
+    backup_operations = session.clients["backup"].paginator_names
+    assert backup_operations == [
+        "list_backup_plans", "list_backup_vaults", "list_recovery_points_by_backup_vault"
+    ]
