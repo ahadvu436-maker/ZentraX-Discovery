@@ -88,8 +88,8 @@ def test_scope_requires_valid_account_and_regions():
         AwsScope(account_id="123", regions=("us-east-1",)).validate()
     with pytest.raises(ValueError):
         AwsScope(account_id=ACCOUNT, regions=()).validate()
-    twenty_regions = tuple(f"region-{i}" for i in range(20))
-    twenty_one_regions = tuple(f"region-{i}" for i in range(21))
+    twenty_regions = tuple(f"us-east-{i + 1}" for i in range(20))
+    twenty_one_regions = tuple(f"us-east-{i + 1}" for i in range(21))
     assert len(twenty_regions) == 20
     assert len(twenty_one_regions) == 21
 
@@ -97,6 +97,10 @@ def test_scope_requires_valid_account_and_regions():
     AwsScope(account_id=ACCOUNT, regions=twenty_regions).validate()
     with pytest.raises(ValueError, match="between 1 and 20"):
         AwsScope(account_id=ACCOUNT, regions=twenty_one_regions).validate()
+    with pytest.raises(ValueError, match="Invalid AWS region"):
+        AwsScope(account_id=ACCOUNT, regions=("not-a-region",)).validate()
+    with pytest.raises(ValueError, match="Duplicate AWS regions"):
+        AwsScope(account_id=ACCOUNT, regions=("us-east-1", "us-east-1")).validate()
 
 
 def test_collector_rejects_wrong_aws_account_before_collection():
