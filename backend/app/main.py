@@ -298,13 +298,25 @@ def _scan_analysis_assets(scan_id: str, tenant_id: str) -> tuple[list[dict], lis
     if use_postgres():
         assets = postgres_store.get_assets(tenant_id, scan_id)
         edge_rows = postgres_store.get_dependencies(tenant_id, scan_id)
+        # Translate persisted UUID edges back to provider-native IDs for graph analysis.
+        external_by_asset_id = {}
         for asset in assets:
             metadata = asset.get("metadata", {})
             external_id = metadata.get("external_id") if isinstance(metadata, dict) else None
             if external_id:
-                # Dependency analysis uses provider-native IDs from collected evidence.
+                external_by_asset_id[asset["id"]] = external_id
                 asset["id"] = external_id
-        return assets, edge_rows
+        normalized_edges = []
+        for edge in edge_rows:
+            source = external_by_asset_id.get(edge["source_asset_id"])
+            target = external_by_asset_id.get(edge["target_asset_id"])
+            if source and target:
+                normalized_edges.append({
+                    "source_asset_id": source,
+                    "target_asset_id": target,
+                    "relationship": edge["relationship"],
+                })
+        return assets, normalized_edges
     with connect() as db:
         asset_rows = db.execute("SELECT * FROM assets WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
         edge_rows = db.execute("SELECT source_asset_id, target_asset_id, relationship FROM dependencies WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
