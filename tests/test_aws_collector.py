@@ -159,7 +159,8 @@ def test_collection_error_is_reported_without_claiming_resource_absence():
     assert any("not proof" in item for item in result["limitations"])
     # Other services are still collected when one service fails.
     assert {asset["asset_type"] for asset in result["assets"]} == {
-        "database_instance", "storage_bucket"
+        "database_instance", "storage_bucket", "virtual_network",
+        "network_subnet", "network_security_group", "block_storage_volume",
     }
 
 
