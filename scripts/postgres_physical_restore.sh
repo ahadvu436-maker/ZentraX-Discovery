@@ -25,7 +25,7 @@ actual="$(sha256sum "$tmp/backup.tar.gz" | awk '{print $1}')"
 [[ "$actual" == "$expected" ]] || { echo "Physical backup checksum mismatch." >&2; exit 1; }
 while IFS= read -r entry; do
   case "$entry" in
-    base|base/*) ;;
+    base|base/*|metadata.json) ;;
     *) echo "Unexpected archive path: $entry" >&2; exit 1 ;;
   esac
   [[ "$entry" != *"/../"* && "$entry" != "base/.." ]] || { echo "Unsafe archive path." >&2; exit 1; }
