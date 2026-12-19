@@ -1,12 +1,34 @@
-from unittest.mock import MagicMock
-
 from backend.app.aws_scan_service import run_authorized_aws_discovery
 
 
+class EmptyPaginator:
+    def paginate(self):
+        return iter([])
+
+
+class FakeClient:
+    def get_paginator(self, operation):
+        assert operation in {"describe_instances", "describe_db_instances"}
+        return EmptyPaginator()
+
+    def list_buckets(self):
+        return {"Buckets": []}
+
+    def get_caller_identity(self):
+        return {"Account": "123456789012"}
+
+
+class FakeSession:
+    def __init__(self):
+        self.calls = []
+
+    def client(self, service, **kwargs):
+        self.calls.append((service, kwargs))
+        return FakeClient()
+
+
 def test_service_adapter_returns_scoped_read_only_inventory():
-    session = MagicMock()
-    session.client.return_value.get_paginator.return_value.paginate.return_value = []
-    session.client.return_value.list_buckets.return_value = {"Buckets": []}
+    session = FakeSession()
 
     result = run_authorized_aws_discovery(
         account_id="123456789012",
@@ -20,3 +42,7 @@ def test_service_adapter_returns_scoped_read_only_inventory():
     assert result["read_only"] is True
     assert result["assets"] == []
     assert result["collection_errors"] == []
+    assert ("sts", {}) in session.calls
+    assert ("ec2", {"region_name": "us-east-1"}) in session.calls
+    assert ("rds", {"region_name": "us-east-1"}) in session.calls
+    assert ("s3", {}) in session.calls
