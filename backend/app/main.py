@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -26,11 +27,17 @@ app = FastAPI(
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
-def connect() -> sqlite3.Connection:
+@contextmanager
+def connect():
+    """Yield a SQLite connection and always close it after the transaction."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
-    return db
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
 
 def init_db() -> None:
     with connect() as db:
@@ -80,12 +87,12 @@ def require_scan_access(scan_id: str, tenant_id: str) -> None:
         raise HTTPException(status_code=404, detail="Scan not found")
 
 
-def audit(tenant_id: str, action: str, resource_id: str | None = None, details: dict[str, Any] | None = None) -> None:
-    with connect() as db:
-        db.execute(
-            "INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?)",
-            (str(uuid.uuid4()), tenant_id, action, resource_id, now(), json.dumps(details or {})),
-        )
+def audit(db: sqlite3.Connection, tenant_id: str, action: str, resource_id: str | None = None, details: dict[str, Any] | None = None) -> None:
+    """Write audit data in the caller's transaction."""
+    db.execute(
+        "INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), tenant_id, action, resource_id, now(), json.dumps(details or {})),
+    )
 
 class ScanRequest(BaseModel):
     authorization_reference: str = Field(min_length=3, max_length=200, description="Customer authorization/ticket reference")
@@ -127,7 +134,7 @@ def create_scan(payload: ScanRequest, tenant_id: str = Depends(tenant)) -> dict:
             db.execute("INSERT INTO dependencies VALUES (?, ?, ?, ?, ?, ?)", (e["id"], scan_id, tenant_id, e["source_asset_id"], e["target_asset_id"], e["relationship"]))
         for f in findings:
             db.execute("INSERT INTO findings VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (f["id"], scan_id, tenant_id, f["severity"], f["title"], f["description"], json.dumps(f["evidence"]), f["recommendation"]))
-    audit(tenant_id, "scan.created", scan_id, {"authorization_reference": payload.authorization_reference, "scope": payload.scope, "provider": "demo"})
+        audit(db, tenant_id, "scan.created", scan_id, {"authorization_reference": payload.authorization_reference, "scope": payload.scope, "provider": "demo"})
     return {"scan_id": scan_id, "status": "completed", "created_at": created, "provider": "demo", "assets_discovered": len(assets), "dependencies_mapped": len(edges), "findings": len(findings), "notice": "Synthetic demo inventory only; no customer infrastructure was contacted."}
 
 @app.get("/api/v1/scans")
