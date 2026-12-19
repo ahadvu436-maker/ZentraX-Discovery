@@ -7,9 +7,9 @@ not the document itself.
 """
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
+import psycopg
 import os
 import re
 from datetime import datetime, timezone
@@ -117,7 +117,7 @@ def register_authorization(
                 (tenant_id, payload.reference, payload.provider,
                  json.dumps(payload.scope), payload.approved_by,
                  _iso(payload.valid_from), _iso(payload.valid_until),
-                 json.dumps(evidence), "authorization-admin-token"),
+                 json.dumps(evidence), payload.approved_by),
             )
             from backend.app.persistence.postgres_store import _insert_audit
             _insert_audit(
@@ -128,16 +128,12 @@ def register_authorization(
                  "document_sha256": payload.document_sha256,
                  "approval_channel": payload.approval_channel},
             )
-    except Exception as exc:
-        # Do not leak SQL, connection strings, or database details to callers.
-        from psycopg import errors
-        if isinstance(exc, errors.UniqueViolation):
-            raise HTTPException(status_code=409, detail="Authorization reference already exists for this tenant.")
-        if isinstance(exc, (errors.ForeignKeyViolation, errors.CheckViolation, errors.InvalidTextRepresentation)):
-            raise HTTPException(status_code=422, detail="Authorization record failed database validation.")
-        if isinstance(exc, errors.Error):
-            raise HTTPException(status_code=503, detail="Authorization registry is temporarily unavailable.")
-        raise
+    except psycopg.errors.UniqueViolation:
+        raise HTTPException(status_code=409, detail="Authorization reference already exists for this tenant.")
+    except (psycopg.errors.ForeignKeyViolation, psycopg.errors.CheckViolation, psycopg.errors.InvalidTextRepresentation):
+        raise HTTPException(status_code=422, detail="Authorization record failed database validation.")
+    except psycopg.Error:
+        raise HTTPException(status_code=503, detail="Authorization registry is temporarily unavailable.")
     return {
         "reference": payload.reference, "provider": payload.provider,
         "scope": payload.scope, "status": "approved",
