@@ -213,7 +213,8 @@ class PostgresAuditAnchorRepository:
                      object_version_id, object_etag, retention_until)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (tenant_id, through_event_id, event_hash) DO NOTHING
-                    RETURNING id""",
+                    RETURNING id, object_bucket, object_key, object_version_id,
+                    object_etag, retention_until""",
                     (tenant_id, head["event_id"], head["event_hash"], stored["bucket"],
                      stored["key"], stored["version_id"], stored.get("etag"),
                      stored["retention_until"]),
