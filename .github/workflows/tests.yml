@@ -14,11 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: ${{ github.workspace }}
+      ASI_ONE_API_KEY: ${{ secrets.ASI_ONE_API_KEY }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install dependencies
@@ -27,3 +28,6 @@ jobs:
           pip install -r requirements-cloud.txt
       - name: Run automated tests
         run: pytest -q
+      - name: Run live ASI:One provider smoke test
+        if: ${{ env.ASI_ONE_API_KEY != '' }}
+        run: pytest -q tests/test_asi_live_provider.py
