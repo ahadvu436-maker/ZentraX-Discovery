@@ -1,0 +1,165 @@
+"""ZentraX Discovery: authorization-first, read-only MVP API."""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+APP_DIR = Path(__file__).resolve().parent
+DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
+API_KEY = os.getenv("ZENTRAX_API_KEY", "change-this-local-demo-key")
+
+app = FastAPI(
+    title="ZentraX Discovery API",
+    version="0.1.0",
+    description="Read-only infrastructure inventory and resilience gap assessment. Demo data only; customer connectors require explicit authorization.",
+)
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+def connect() -> sqlite3.Connection:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    return db
+
+def init_db() -> None:
+    with connect() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS scans (
+            id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status TEXT NOT NULL,
+            scope_json TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS assets (
+            id TEXT PRIMARY KEY, scan_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+            name TEXT NOT NULL, asset_type TEXT NOT NULL, provider TEXT NOT NULL,
+            region TEXT, criticality TEXT NOT NULL, metadata_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dependencies (
+            id TEXT PRIMARY KEY, scan_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+            source_asset_id TEXT NOT NULL, target_asset_id TEXT NOT NULL, relationship TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS findings (
+            id TEXT PRIMARY KEY, scan_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+            severity TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+            evidence_json TEXT NOT NULL, recommendation TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS audit_events (
+            id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, action TEXT NOT NULL,
+            resource_id TEXT, created_at TEXT NOT NULL, details_json TEXT NOT NULL
+        );
+        """)
+
+@app.on_event("startup")
+def startup() -> None:
+    init_db()
+
+def tenant(x_api_key: str | None = Header(default=None)) -> str:
+    if not x_api_key or not secrets.compare_digest(x_api_key, API_KEY):
+        raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
+    return "local-demo-tenant"
+
+def audit(tenant_id: str, action: str, resource_id: str | None = None, details: dict[str, Any] | None = None) -> None:
+    with connect() as db:
+        db.execute(
+            "INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?)",
+            (str(uuid.uuid4()), tenant_id, action, resource_id, now(), json.dumps(details or {})),
+        )
+
+class ScanRequest(BaseModel):
+    authorization_reference: str = Field(min_length=3, max_length=200, description="Customer authorization/ticket reference")
+    scope: list[str] = Field(min_length=1, max_length=30, description="Explicit resource/account identifiers in scope")
+    provider: str = Field(default="demo", pattern="^demo$")
+
+def demo_inventory(scan_id: str, tenant_id: str) -> tuple[list[dict], list[dict], list[dict]]:
+    assets = [
+        {"id": f"{scan_id}-a1", "name": "web-prod-01", "asset_type": "compute", "provider": "demo", "region": "us-east-1", "criticality": "high", "metadata": {"environment": "production"}},
+        {"id": f"{scan_id}-a2", "name": "api-prod-01", "asset_type": "compute", "provider": "demo", "region": "us-east-1", "criticality": "high", "metadata": {"environment": "production"}},
+        {"id": f"{scan_id}-a3", "name": "orders-db", "asset_type": "database", "provider": "demo", "region": "us-east-1", "criticality": "critical", "metadata": {"engine": "postgresql"}},
+        {"id": f"{scan_id}-a4", "name": "nightly-backup-policy", "asset_type": "backup_policy", "provider": "demo", "region": "us-east-1", "criticality": "high", "metadata": {"schedule": "unknown", "last_restore_test": "not_provided"}},
+    ]
+    edges = [
+        {"id": str(uuid.uuid4()), "source_asset_id": assets[0]["id"], "target_asset_id": assets[1]["id"], "relationship": "routes_to"},
+        {"id": str(uuid.uuid4()), "source_asset_id": assets[1]["id"], "target_asset_id": assets[2]["id"], "relationship": "depends_on"},
+        {"id": str(uuid.uuid4()), "source_asset_id": assets[2]["id"], "target_asset_id": assets[3]["id"], "relationship": "protected_by"},
+    ]
+    findings = [
+        {"id": str(uuid.uuid4()), "severity": "high", "title": "Restore-test evidence not provided", "description": "The demo inventory contains no evidence of a successful restore test.", "evidence": {"asset_id": assets[3]["id"], "field": "last_restore_test", "observed_value": "not_provided"}, "recommendation": "Verify a recent isolated restore test and retain timestamped evidence."},
+        {"id": str(uuid.uuid4()), "severity": "medium", "title": "Backup schedule is unknown", "description": "The discovered backup policy has no schedule evidence.", "evidence": {"asset_id": assets[3]["id"], "field": "schedule", "observed_value": "unknown"}, "recommendation": "Confirm backup frequency, retention, encryption and monitoring."},
+    ]
+    return assets, edges, findings
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok", "service": "zentrax-discovery", "version": app.version, "mode": "read-only-demo"}
+
+@app.post("/api/v1/scans")
+def create_scan(payload: ScanRequest, tenant_id: str = Depends(tenant)) -> dict:
+    scan_id = str(uuid.uuid4())
+    created = now()
+    assets, edges, findings = demo_inventory(scan_id, tenant_id)
+    with connect() as db:
+        db.execute("INSERT INTO scans VALUES (?, ?, ?, ?, ?)", (scan_id, tenant_id, "completed", json.dumps(payload.scope), created))
+        for a in assets:
+            db.execute("INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (a["id"], scan_id, tenant_id, a["name"], a["asset_type"], a["provider"], a["region"], a["criticality"], json.dumps(a["metadata"])))
+        for e in edges:
+            db.execute("INSERT INTO dependencies VALUES (?, ?, ?, ?, ?, ?)", (e["id"], scan_id, tenant_id, e["source_asset_id"], e["target_asset_id"], e["relationship"]))
+        for f in findings:
+            db.execute("INSERT INTO findings VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (f["id"], scan_id, tenant_id, f["severity"], f["title"], f["description"], json.dumps(f["evidence"]), f["recommendation"]))
+    audit(tenant_id, "scan.created", scan_id, {"authorization_reference": payload.authorization_reference, "scope": payload.scope, "provider": "demo"})
+    return {"scan_id": scan_id, "status": "completed", "created_at": created, "provider": "demo", "assets_discovered": len(assets), "dependencies_mapped": len(edges), "findings": len(findings), "notice": "Synthetic demo inventory only; no customer infrastructure was contacted."}
+
+@app.get("/api/v1/scans")
+def list_scans(tenant_id: str = Depends(tenant)) -> list[dict]:
+    with connect() as db:
+        rows = db.execute("SELECT id, status, scope_json, created_at FROM scans WHERE tenant_id=? ORDER BY created_at DESC", (tenant_id,)).fetchall()
+    return [{"scan_id": r["id"], "status": r["status"], "scope": json.loads(r["scope_json"]), "created_at": r["created_at"]} for r in rows]
+
+@app.get("/api/v1/scans/{scan_id}")
+def get_scan(scan_id: str, tenant_id: str = Depends(tenant)) -> dict:
+    with connect() as db:
+        row = db.execute("SELECT * FROM scans WHERE id=? AND tenant_id=?", (scan_id, tenant_id)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return {"scan_id": row["id"], "status": row["status"], "scope": json.loads(row["scope_json"]), "created_at": row["created_at"]}
+
+@app.get("/api/v1/scans/{scan_id}/assets")
+def get_assets(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+    with connect() as db:
+        rows = db.execute("SELECT * FROM assets WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
+    return [{"id": r["id"], "name": r["name"], "type": r["asset_type"], "provider": r["provider"], "region": r["region"], "criticality": r["criticality"], "metadata": json.loads(r["metadata_json"])} for r in rows]
+
+@app.get("/api/v1/scans/{scan_id}/dependencies")
+def get_dependencies(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+    with connect() as db:
+        rows = db.execute("SELECT source_asset_id, target_asset_id, relationship FROM dependencies WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
+    return [dict(r) for r in rows]
+
+@app.get("/api/v1/scans/{scan_id}/findings")
+def get_findings(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+    with connect() as db:
+        rows = db.execute("SELECT * FROM findings WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
+    return [{"id": r["id"], "severity": r["severity"], "title": r["title"], "description": r["description"], "evidence": json.loads(r["evidence_json"]), "recommendation": r["recommendation"]} for r in rows]
+
+@app.get("/api/v1/scans/{scan_id}/report")
+def get_report(scan_id: str, tenant_id: str = Depends(tenant)) -> dict:
+    scan = get_scan(scan_id, tenant_id)
+    assets = get_assets(scan_id, tenant_id)
+    deps = get_dependencies(scan_id, tenant_id)
+    findings = get_findings(scan_id, tenant_id)
+    return {"product": "ZentraX Discovery", "report_version": "0.1", "generated_at": now(), "scan": scan, "summary": {"asset_count": len(assets), "dependency_count": len(deps), "finding_count": len(findings), "severity_counts": {s: sum(1 for f in findings if f["severity"] == s) for s in ("critical", "high", "medium", "low")}}, "assets": assets, "dependencies": deps, "findings": findings, "limitations": ["Demo provider uses synthetic data.", "Findings require human validation.", "No restore test or remediation is performed."]}
+
+@app.get("/api/v1/audit")
+def get_audit(tenant_id: str = Depends(tenant)) -> list[dict]:
+    with connect() as db:
+        rows = db.execute("SELECT action, resource_id, created_at, details_json FROM audit_events WHERE tenant_id=? ORDER BY created_at DESC LIMIT 100", (tenant_id,)).fetchall()
+    return [{"action": r["action"], "resource_id": r["resource_id"], "created_at": r["created_at"], "details": json.loads(r["details_json"])} for r in rows]
