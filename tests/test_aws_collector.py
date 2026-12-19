@@ -5,54 +5,149 @@ import pytest
 from connectors.aws.collector import AwsDiscoveryCollector, AwsScope
 
 
-def test_scope_requires_account_and_regions():
+ACCOUNT = "123456789012"
+
+
+class FakePaginator:
+    def __init__(self, pages):
+        self.pages = pages
+
+    def paginate(self):
+        return iter(self.pages)
+
+
+class FakeClient:
+    def __init__(self, *, pages=None, buckets=None, error=None):
+        self.pages = pages or []
+        self.buckets = buckets or []
+        self.error = error
+        self.paginator_names = []
+
+    def get_paginator(self, operation):
+        self.paginator_names.append(operation)
+        if self.error:
+            raise self.error
+        return FakePaginator(self.pages)
+
+    def list_buckets(self):
+        if self.error:
+            raise self.error
+        return {"Buckets": self.buckets}
+
+
+class FakeSession:
+    def __init__(self, clients):
+        self.clients = clients
+        self.calls = []
+
+    def client(self, service, **kwargs):
+        self.calls.append((service, kwargs))
+        return self.clients[service]
+
+
+def make_session():
+    return FakeSession({
+        "ec2": FakeClient(pages=[{"Reservations": [{"Instances": [{
+            "InstanceId": "i-demo",
+            "State": {"Name": "running"},
+            "InstanceType": "t3.micro",
+            "VpcId": "vpc-demo",
+            "SubnetId": "subnet-demo",
+            "Tags": [{"Key": "Name", "Value": "demo-web"}],
+            "SecurityGroups": [{"GroupId": "sg-demo"}],
+        }]}]}]),
+        "rds": FakeClient(pages=[{"DBInstances": [{
+            "DBInstanceIdentifier": "demo-db",
+            "DBInstanceArn": "arn:aws:rds:us-east-1:123456789012:db:demo-db",
+            "Engine": "postgres",
+            "EngineVersion": "16.1",
+            "DBInstanceStatus": "available",
+            "StorageEncrypted": True,
+            "MultiAZ": False,
+            "PubliclyAccessible": False,
+            "DBSubnetGroup": {"VpcId": "vpc-demo"},
+        }]}]),
+        "s3": FakeClient(buckets=[{"Name": "demo-bucket"}]),
+    })
+
+
+def test_scope_requires_valid_account_and_regions():
     with pytest.raises(ValueError):
         AwsScope(account_id="123", regions=("us-east-1",)).validate()
     with pytest.raises(ValueError):
-        AwsScope(account_id="123456789012", regions=()).validate()
+        AwsScope(account_id=ACCOUNT, regions=()).validate()
+    with pytest.raises(ValueError):
+        AwsScope(account_id=ACCOUNT, regions=tuple(f"region-{i}" for i in range(21)))
 
 
-def test_collector_rejects_wrong_aws_account():
+def test_collector_rejects_wrong_aws_account_before_collection():
     session = MagicMock()
     collector = AwsDiscoveryCollector(
-        AwsScope("123456789012", ("us-east-1",)),
+        AwsScope(ACCOUNT, ("us-east-1",)),
         session=session,
         account_id_resolver=lambda _: "999999999999",
     )
+
     with pytest.raises(PermissionError):
         collector.collect()
 
+    session.client.assert_not_called()
 
-def test_collector_collects_ec2_and_rds_using_read_only_calls():
-    session = MagicMock()
-    session.client.return_value.get_paginator.return_value.paginate.side_effect = [
-        [{"Reservations": [{"Instances": [{
-            "InstanceId": "i-demo", "State": {"Name": "running"},
-            "InstanceType": "t3.micro", "Tags": [{"Key": "Name", "Value": "demo-web"}],
-            "SecurityGroups": [{"GroupId": "sg-demo"}],
-        }]}]}],
-        [{"DBInstances": [{
-            "DBInstanceIdentifier": "demo-db", "DBInstanceArn": "arn:aws:rds:region:acct:db:demo-db",
-            "Engine": "postgres", "StorageEncrypted": True, "MultiAZ": False,
-            "PubliclyAccessible": False, "DBSubnetGroup": {"VpcId": "vpc-demo"},
-        }]}],
-    ]
-    session.client.return_value.list_buckets.return_value = {"Buckets": [{"Name": "demo-bucket"}]}
 
+def test_collector_normalizes_ec2_rds_and_s3_inventory():
+    session = make_session()
     collector = AwsDiscoveryCollector(
-        AwsScope("123456789012", ("us-east-1",)),
+        AwsScope(ACCOUNT, ("us-east-1",)),
         session=session,
-        account_id_resolver=lambda _: "123456789012",
+        account_id_resolver=lambda _: ACCOUNT,
     )
+
     result = collector.collect()
 
-    assert {a["asset_type"] for a in result["assets"]} == {
-        "compute_instance", "database_instance", "storage_bucket"
+    by_type = {asset["asset_type"]: asset for asset in result["assets"]}
+    assert set(by_type) == {"compute_instance", "database_instance", "storage_bucket"}
+    assert by_type["compute_instance"]["name"] == "demo-web"
+    assert by_type["compute_instance"]["observed"]["security_group_ids"] == ["sg-demo"]
+    assert by_type["database_instance"]["observed"]["storage_encrypted"] is True
+    assert by_type["storage_bucket"]["resource_id"] == "arn:aws:s3:::demo-bucket"
+    assert result["collection_errors"] == []
+    assert ("ec2", {"region_name": "us-east-1"}) in session.calls
+    assert ("rds", {"region_name": "us-east-1"}) in session.calls
+    assert ("s3", {}) in session.calls
+
+
+def test_collection_error_is_reported_without_claiming_resource_absence():
+    session = make_session()
+    session.clients["ec2"] = FakeClient(error=RuntimeError("simulated access denied"))
+
+    result = AwsDiscoveryCollector(
+        AwsScope(ACCOUNT, ("us-east-1",)),
+        session=session,
+        account_id_resolver=lambda _: ACCOUNT,
+    ).collect()
+
+    assert result["collection_errors"] == [
+        {"service": "ec2", "region": "us-east-1", "error": "RuntimeError"}
+    ]
+    assert any("not proof" in item for item in result["limitations"])
+    # Other services are still collected when one service fails.
+    assert {asset["asset_type"] for asset in result["assets"]} == {
+        "database_instance", "storage_bucket"
     }
-    called_services = [call.args[0] for call in session.client.call_args_list]
-    assert "sts" not in called_services
-    assert "ec2" in called_services
-    assert "rds" in called_services
-    assert "s3" in called_services
-    assert not any("put" in str(call).lower() or "delete" in str(call).lower()
-                   for call in session.client.call_args_list)
+
+
+def test_collector_uses_only_read_only_inventory_operations():
+    session = make_session()
+
+    AwsDiscoveryCollector(
+        AwsScope(ACCOUNT, ("us-east-1",)),
+        session=session,
+        account_id_resolver=lambda _: ACCOUNT,
+    ).collect()
+
+    operations = (
+        session.clients["ec2"].paginator_names
+        + session.clients["rds"].paginator_names
+    )
+    assert operations == ["describe_instances", "describe_db_instances"]
+    assert all("describe" in operation for operation in operations)
