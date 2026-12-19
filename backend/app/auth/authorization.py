@@ -20,8 +20,13 @@ def _normalized_scope(values: Iterable[str]) -> frozenset[str]:
     normalized: set[str] = set()
     try:
         for value in values:
-            if not isinstance(value, str) or not value or value != value.strip():
-                raise AuthorizationDenied("Scope contains an invalid resource identifier")
+            if (
+                not isinstance(value, str)
+                or not value
+                or value != value.strip()
+                or any(char in value for char in "*?[]")
+            ):
+                raise AuthorizationDenied("Scope must contain exact resource identifiers; wildcards are unsupported")
             normalized.add(value)
     except TypeError as exc:
         raise AuthorizationDenied("Scope must be a collection of exact resource identifiers") from exc
