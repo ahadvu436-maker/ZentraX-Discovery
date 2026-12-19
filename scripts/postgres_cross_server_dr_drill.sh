@@ -94,7 +94,7 @@ fi
 docker rm -f "$source_name" >/dev/null
 source_started=0
 
-docker run -d --name "$recovery_name" --entrypoint bash \
+docker run -d --name "$recovery_name" --user root --entrypoint bash \
   -v "$offsite:/offsite:ro" \
   -p "127.0.0.1:$recovery_port:5541" \
   "$image" -lc "sleep infinity" >/dev/null
