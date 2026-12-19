@@ -7,7 +7,7 @@ Every operation sets transaction-local tenant context and relies on PostgreSQL R
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from uuid import UUID
 from typing import Any, Callable
 
 from backend.app.cloud_authorization import (
@@ -55,13 +55,24 @@ class PostgresCloudAuthorizationRepository:
         return psycopg.connect(self._dsn)
 
     @staticmethod
-    def _set_tenant(cursor: Any, tenant_id: str) -> None:
+    def _normalize_tenant_id(tenant_id: str) -> str:
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise CloudAuthorizationError("An authenticated tenant context is required.")
+        try:
+            return str(UUID(tenant_id))
+        except (ValueError, AttributeError) as exc:
+            raise CloudAuthorizationError(
+                "PostgreSQL tenant context must be a UUID."
+            ) from exc
+
+    @classmethod
+    def _set_tenant(cls, cursor: Any, tenant_id: str) -> str:
+        normalized_tenant_id = cls._normalize_tenant_id(tenant_id)
         cursor.execute(
             "SELECT set_config('app.tenant_id', %s, true)",
-            (tenant_id,),
+            (normalized_tenant_id,),
         )
+        return normalized_tenant_id
 
     @staticmethod
     def _to_grant(row: tuple[Any, ...]) -> CloudAuthorizationGrant:
@@ -84,9 +95,10 @@ class PostgresCloudAuthorizationRepository:
     def save(self, grant: CloudAuthorizationGrant) -> None:
         """Persist a validated grant. Existing IDs are never silently overwritten."""
         grant.validate()
+        tenant_id = self._normalize_tenant_id(grant.tenant_id)
         with self._connect() as connection:
             with connection.cursor() as cursor:
-                self._set_tenant(cursor, grant.tenant_id)
+                self._set_tenant(cursor, tenant_id)
                 cursor.execute(
                     """
                     INSERT INTO cloud_authorization_grants (
@@ -98,7 +110,7 @@ class PostgresCloudAuthorizationRepository:
                     )
                     """,
                     (
-                        grant.grant_id, grant.tenant_id, grant.authorization_reference,
+                        grant.grant_id, tenant_id, grant.authorization_reference,
                         grant.provider, grant.credential_reference, grant.approved_by,
                         grant.approved_at, grant.expires_at, grant.account_id,
                         list(grant.regions), list(grant.subscription_ids),
@@ -110,6 +122,7 @@ class PostgresCloudAuthorizationRepository:
         """Return an active, unexpired grant visible to the authenticated tenant."""
         if not isinstance(grant_id, str) or not grant_id.strip():
             raise CloudAuthorizationError("A grant identifier is required.")
+        tenant_id = self._normalize_tenant_id(tenant_id)
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 self._set_tenant(cursor, tenant_id)
@@ -130,6 +143,7 @@ class PostgresCloudAuthorizationRepository:
         """Revoke only a grant owned by this tenant; repeated revocation is harmless."""
         if not isinstance(grant_id, str) or not grant_id.strip():
             raise CloudAuthorizationError("A grant identifier is required.")
+        tenant_id = self._normalize_tenant_id(tenant_id)
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 self._set_tenant(cursor, tenant_id)
