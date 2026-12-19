@@ -42,3 +42,17 @@ Pull request: #23 (draft; must remain unmerged)
 A step is complete only when its code, tests and evidence are recorded. Mock tests prove behavior against mocks only. A provider is marked live-validated only after a successful, sanitized integration report from a dedicated customer-owned test account with explicitly approved read-only permissions.
 
 **Safety boundary:** no active probing, exploitation, resource mutation, remediation, destructive action, production-account scan, customer credential handling in chat/source control, merge or deployment is authorized by this plan.
+
+## Step 2 implementation log — in progress
+
+The first provider-integration hardening slice has been committed on the development branch:
+
+- AWS scope validation now checks region-name syntax and rejects duplicate regions before any provider client is used.
+- Azure Resource Graph results are checked against the exact normalized authorized subscription set; rows with missing or out-of-scope subscription IDs are excluded and reported.
+- Azure continuation-token repetition is detected and terminates pagination with an explicit collection error rather than risking an infinite loop.
+- GCP project IDs now follow the documented 6–30 character project-ID shape, including start/end character constraints.
+- Focused regression tests were added for the new scope and pagination boundaries.
+
+**Not yet verified:** these changes have not yet been demonstrated by a completed CI run on the new head, and no live AWS/Azure/GCP account has been used. The new checks are code changes with regression tests authored; they are not a claim of test pass or live-provider validation.
+
+**Remaining Step 2 work:** provider SDK retry/timeout policy review; explicit pagination completeness and per-scope diagnostics; provider identity/scope evidence in every inventory record; revalidation of authorization at the worker execution boundary; and end-to-end API-to-PostgreSQL persistence/readback tests.
