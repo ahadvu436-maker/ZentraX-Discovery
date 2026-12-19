@@ -13,6 +13,7 @@ from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_t
 from backend.app.cloud_authorization import CloudAuthorizationError, validate_requested_scope
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository, PostgresCloudJobStoreError
 from backend.app.postgres_audit_chain import PostgresAuditChainRepository, PostgresAuditChainError
+from backend.app.audit_anchor import (AuditAnchorError, PostgresAuditAnchorRepository, S3ObjectLockAnchorStore, verify_latest_external_anchor)
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
 from database.postgres_authorization import (
     PostgresAuthorizationStoreError,
@@ -162,3 +163,37 @@ def verify_cloud_discovery_audit_chain(
         return PostgresAuditChainRepository().verify(tenant_id=tenant_id)
     except PostgresAuditChainError as exc:
         raise HTTPException(status_code=503, detail="Audit ledger is unavailable") from exc
+
+
+@router.get("/api/v1/cloud-discovery/audit/anchors")
+def list_cloud_discovery_audit_anchors(
+    limit: int = 50,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.AUDIT_READ)
+    try:
+        anchors = PostgresAuditAnchorRepository().list_anchors(
+            tenant_id=tenant_id, limit=limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Anchor limit must be between 1 and 200") from exc
+    except AuditAnchorError as exc:
+        raise HTTPException(status_code=503, detail="External audit anchor registry is unavailable") from exc
+    return {"anchors": anchors, "count": len(anchors)}
+
+
+@router.get("/api/v1/cloud-discovery/audit/anchors/verify")
+def verify_cloud_discovery_external_audit_anchor(
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.AUDIT_READ)
+    try:
+        return verify_latest_external_anchor(
+            tenant_id=tenant_id,
+            anchor_repository=PostgresAuditAnchorRepository(),
+            object_store=S3ObjectLockAnchorStore(),
+        )
+    except AuditAnchorError as exc:
+        raise HTTPException(status_code=503, detail="External audit anchor verification is unavailable") from exc
