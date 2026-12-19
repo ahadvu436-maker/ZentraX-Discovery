@@ -412,33 +412,36 @@ def export_report_csv(scan_id: str, tenant_id: str = Depends(tenant), _: None = 
 
 @app.get("/api/v1/scans/{scan_id}/report.pdf")
 def export_report_pdf(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> Response:
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import letter
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    """Render the same tenant-scoped report used by JSON/CSV as a safe PDF."""
+    from backend.app.reporting.pdf import build_pdf_report
 
     report = get_report(scan_id, tenant_id)
-    output = io.BytesIO()
-    styles = getSampleStyleSheet()
-    story = [Paragraph("ZentraX Discovery Assessment", styles["Title"]), Spacer(1, 12)]
+    if report.get("scan") is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = report["scan"]
     summary = report["summary"]
-    story.append(Paragraph(f"Scan: {scan_id}", styles["Heading2"]))
-    story.append(Paragraph(f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}", styles["BodyText"]))
-    story.append(Spacer(1, 12))
-    story.append(Paragraph("Findings", styles["Heading2"]))
-    rows = [["Severity", "Finding", "Evidence"]]
-    for finding in report["findings"]:
-        rows.append([finding["severity"], finding["title"], json.dumps(finding["evidence"], sort_keys=True)[:500]])
-    table = Table(rows, repeatRows=1, colWidths=[65, 175, 260])
-    table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.4, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("FONTSIZE", (0, 0), (-1, -1), 8)]))
-    story.append(table)
-    story.append(Spacer(1, 12))
-    story.append(Paragraph("Limitations", styles["Heading2"]))
-    for limitation in report["limitations"]:
-        story.append(Paragraph(f"• {limitation}", styles["BodyText"]))
-    story.append(Paragraph("This report is evidence from a read-only discovery scan, not a security certification or proof of successful recovery.", styles["Italic"]))
-    SimpleDocTemplate(output, pagesize=letter, title="ZentraX Discovery Assessment").build(story)
-    return Response(content=output.getvalue(), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'})
+    normalized = {
+        "scan_id": scan_id,
+        "tenant_label": "Tenant-scoped report",
+        "generated_at": report["generated_at"],
+        "scope_summary": json.dumps(scan.get("scope", []), ensure_ascii=True),
+        "collection_status": scan.get("status", "unknown"),
+        "summary": (
+            f"Assets: {summary['asset_count']}; dependencies: "
+            f"{summary['dependency_count']}; findings: {summary['finding_count']}."
+        ),
+        "findings": report["findings"],
+        "limitations": " ".join(report["limitations"]),
+    }
+    try:
+        pdf = build_pdf_report(normalized)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=500, detail="Report rendering failed.") from exc
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'},
+    )
 
 
 @app.get("/api/v1/audit")
