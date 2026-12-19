@@ -41,6 +41,10 @@ def verify_oidc_token(
         )
     except Exception as exc:
         raise OIDCAuthenticationError("OIDC token validation failed") from exc
+    token_audience = claims.get("aud")
+    if isinstance(token_audience, list) and len(token_audience) > 1:
+        if claims.get("azp") != audience:
+            raise OIDCAuthenticationError("OIDC authorized party claim is invalid")
     if expected_nonce is not None:
         nonce = claims.get("nonce")
         if not isinstance(nonce, str) or not hmac.compare_digest(nonce, expected_nonce):
