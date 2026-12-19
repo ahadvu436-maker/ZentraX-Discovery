@@ -48,6 +48,23 @@ def test_azure_collector_pages_inventory_and_classifies_backup():
     assert all("write" not in str(r.query).lower() for r in client.requests)
 
 
+def test_azure_collector_rejects_out_of_scope_rows_and_repeated_tokens():
+    client = FakeAzureClient([
+        SimpleNamespace(data=[{
+            "id": "/subscriptions/22222222-2222-4222-8222-222222222222/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/outside",
+            "name": "outside", "type": "Microsoft.Compute/virtualMachines",
+            "location": "eastus", "subscriptionId": "22222222-2222-4222-8222-222222222222",
+            "resourceGroup": "rg", "properties": {},
+        }], skip_token="repeat"),
+        SimpleNamespace(data=[], skip_token="repeat"),
+    ])
+    result = AzureDiscoveryCollector(AzureScope((SUB,)), client=client).collect()
+    assert result["assets"] == []
+    assert {item["error"] for item in result["collection_errors"]} == {
+        "OutOfScopeOrMissingSubscription", "RepeatedContinuationToken"
+    }
+
+
 def test_azure_collection_error_is_reported():
     class Broken:
         def resources(self, request):
