@@ -201,7 +201,7 @@ def create_cloud_scan(
     asset_ids: dict[str, str] = {}
     for asset in assets:
         external_id = str(asset["resource_id"])
-        asset_ids[external_id] = str(uuid5(NAMESPACE_URL, f"zentrax:{provider}:{external_id}"))
+        asset_ids[external_id] = str(uuid5(NAMESPACE_URL, f"zentrax:{tenant_id}:{scan_id}:{provider}:{external_id}"))
 
     with tenant_connection(tenant_id) as conn:
         conn.execute(
