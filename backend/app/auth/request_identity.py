@@ -7,6 +7,7 @@ authentication path.
 from __future__ import annotations
 
 import json
+import os
 
 from fastapi import Header, HTTPException, Request
 
@@ -32,7 +33,8 @@ def resolve_request_identity(request: Request, api_key: str | None) -> dict[str,
 
     try:
         tenant_id = resolve_tenant(api_key)
-        tenant_id = normalize_tenant_id(tenant_id)
+        if os.getenv("ZENTRAX_DATABASE_URL", "").strip():
+            tenant_id = normalize_tenant_id(tenant_id)
     except (TenantAuthenticationError, PostgresConfigurationError):
         raise HTTPException(status_code=401, detail="A valid tenant API key or browser session is required")
 
