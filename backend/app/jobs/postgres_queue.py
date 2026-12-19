@@ -75,7 +75,7 @@ def claim(*, tenant_id: str, worker_id: str, lease_seconds: int = 120,
                FROM discovery_jobs
                WHERE tenant_id=%s AND status='queued' AND run_at <= %s
                ORDER BY run_at,created_at
-               FOR UPDATE SKIP LOCKED LIMIT 1""",
+               LIMIT 1 FOR UPDATE SKIP LOCKED""",
             (tenant, current),
         ).fetchone()
         if row is None:
