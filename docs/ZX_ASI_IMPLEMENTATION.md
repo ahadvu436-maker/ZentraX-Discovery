@@ -3,7 +3,7 @@
 ## What is implemented in this branch
 
 - A provider adapter for an OpenAI-compatible ASI:One chat API. API credentials are read from server-side environment variables and are never returned to clients.
-- A tenant-authenticated FastAPI chat router at `/api/v1/asi/chat` (mounted by `backend/app/main.py`).
+- Tenant-authenticated FastAPI endpoints: `/api/v1/asi/chat` for the external model and `/api/v1/asi/analysis` for the six offline specialists (mounted by `backend/app/main.py`).
 - Six deterministic, offline specialist analyzers: infrastructure inventory, authorized exposure observations, historical events, risk triage, dependency graph validation, and backup/recovery evidence.
 - Shared structured findings with evidence references, confidence labels, metrics, and explicit analysis-only status.
 - A default specialist registry and bounded workflow orchestration.
@@ -42,8 +42,8 @@ pytest -q
 ## Remaining production gates
 
 1. Replace SQLite/demo storage and in-memory ledgers with PostgreSQL repositories, enforced tenant row-level security, migrations, backup, and restore tests.
-2. Integrate authenticated RBAC for the AI route and a durable approval workflow with verified approver identity.
-3. Add provider contract tests, request/response size limits at ingress, retries with bounded backoff, quotas, privacy controls, and data-retention/deletion policy.
+2. Extend the current tenant/API-key RBAC with durable, centrally managed roles and a durable approval workflow with verified approver identity.
+3. Add live provider contract tests, ingress request/response size limits, retries with bounded backoff, quotas, privacy controls, and data-retention/deletion policy.
 4. Independently test tenant isolation, prompt injection, data exfiltration, secrets handling, and abuse controls.
 5. Implement real cloud inventory connectors only after explicit authorization, least-privilege read-only credentials, scope validation, and audit evidence.
 6. Validate every finding against authoritative evidence; calibrate risk scoring using a labeled dataset and independent evaluation.
