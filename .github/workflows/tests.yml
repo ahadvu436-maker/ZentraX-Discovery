@@ -102,6 +102,8 @@ jobs:
           bash -n scripts/postgres_restore.sh
           bash -n scripts/postgres_wal_archive.sh
           bash -n scripts/postgres_wal_restore.sh
+          bash -n scripts/postgres_backup_offsite.sh
+          bash -n scripts/postgres_backup_healthcheck.sh
           ZENTRAX_POSTGRES_DSN="$POSTGRES_ADMIN_DSN" bash scripts/postgres_backup.sh "$BACKUP_PATH"
           createdb --maintenance-db="$POSTGRES_ADMIN_DSN" zentrax_restore
           ZENTRAX_RESTORE_DSN="$RESTORE_DSN" ZENTRAX_RESTORE_CONFIRM=YES \
