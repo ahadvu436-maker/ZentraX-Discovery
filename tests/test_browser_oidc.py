@@ -4,6 +4,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
+import psycopg
 
 from backend.app.auth import browser_oidc
 
@@ -147,4 +148,23 @@ def test_logout_revokes_database_session_and_clears_cookie(monkeypatch):
     assert executed[0][1] == (
         "44444444-4444-4444-8444-444444444444", tenant_id,
     )
+    assert browser_oidc.SESSION_COOKIE in response.headers.get("set-cookie", "")
+
+
+def test_logout_reports_incomplete_when_session_store_is_unavailable(monkeypatch):
+    configure(monkeypatch)
+    tenant_id = str(uuid4())
+
+    def unavailable_tenant_connection(_tenant):
+        raise psycopg.OperationalError("database unavailable")
+
+    monkeypatch.setattr(browser_oidc, "tenant_connection", unavailable_tenant_connection)
+    with TestClient(app()) as client:
+        client.cookies.set(browser_oidc.SESSION_COOKIE, _session_token(tenant_id))
+        response = client.post(
+            "/auth/logout",
+            headers={"Origin": "https://app.example.test"},
+        )
+    assert response.status_code == 503
+    assert response.json()["status"] == "logout_incomplete"
     assert browser_oidc.SESSION_COOKIE in response.headers.get("set-cookie", "")
