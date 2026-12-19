@@ -131,6 +131,7 @@ def finish(*, tenant_id: str, job_id: str, worker_id: str,
         row = conn.execute(
             """SELECT attempts,max_attempts FROM discovery_jobs
                WHERE id=%s AND tenant_id=%s AND status='running' AND lease_owner=%s
+                 AND lease_expires_at > %s
                FOR UPDATE""",
             (job_uuid, tenant, worker_id, now),
         ).fetchone()
