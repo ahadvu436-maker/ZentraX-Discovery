@@ -26,9 +26,9 @@ cleanup() {
 trap cleanup EXIT
 
 docker build -t "$image" -f tests/disaster_recovery/Dockerfile tests/disaster_recovery
-age-keygen -o "$work/age-identity" 2>"$work/age-keygen.log"
+age-keygen -o "$work/age-identity"
 chmod 0600 "$work/age-identity"
-recipient="$(awk '/^# public key:/ {print $4}' "$work/age-identity.log")"
+recipient="$(age-keygen -y "$work/age-identity")"
 [[ "$recipient" == age1* ]] || { echo "Could not derive age recipient." >&2; exit 1; }
 
 docker run -d --name "$source_name" \
