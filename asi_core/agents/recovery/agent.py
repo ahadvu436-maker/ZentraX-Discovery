@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from asi_core.agents.common import Finding, records, ref, result
 
 class RecoveryAgent:
@@ -15,13 +14,15 @@ class RecoveryAgent:
                     "No affirmative restore-test evidence was supplied. This does not prove backups are unusable.",
                     (backup_ref,), "high", "Run an owner-approved restore test in an isolated environment and record integrity results."))
             if backup.get("encrypted") is not True:
-                findings.append(Finding("RECOVERY_ENCRYPTION_UNCONFIRMED", "high" if backup.get("encrypted") is False else "medium",
+                severity = "high" if backup.get("encrypted") is False else "medium"
+                findings.append(Finding("RECOVERY_ENCRYPTION_UNCONFIRMED", severity,
                     "Backup encryption is not confirmed", "Encryption status is false or unknown in the supplied record.",
                     (backup_ref,), "high", "Verify encryption at rest, key ownership, rotation and recovery procedures."))
-            if not backup.get("retention_days"):
-                findings.append(Finding("RECOVERY_RETENTION_UNKNOWN", "medium", "Backup retention is unknown",
-                    "No positive retention period was supplied.", (backup_ref,), "high"))
-            if not backup.get("immutable") is True:
+            retention = backup.get("retention_days")
+            if not isinstance(retention, (int, float)) or retention <= 0:
+                findings.append(Finding("RECOVERY_RETENTION_UNKNOWN", "medium", "Backup retention is unknown or invalid",
+                    "A positive retention period was not supplied.", (backup_ref,), "high"))
+            if backup.get("immutable") is not True:
                 findings.append(Finding("RECOVERY_IMMUTABILITY_UNCONFIRMED", "medium", "Backup immutability is not confirmed",
                     "The record does not affirm that backup copies are immutable or protected from deletion.",
                     (backup_ref,), "medium"))
