@@ -27,6 +27,7 @@ from backend.app.persistence.postgres import (
     normalize_tenant_id,
 )
 import psycopg
+from psycopg.rows import dict_row
 from dependency_engine.mapper import build_dependency_map
 from backup_discovery.analyzer import analyze_backup_assets
 from risk_analysis.engine import analyze_risks
@@ -45,7 +46,7 @@ async def lifespan(_: FastAPI):
     """Initialize the selected persistence backend and fail closed on bad DB roles."""
     if use_postgres():
         try:
-            with psycopg.connect(get_database_url(), row_factory=psycopg.rows.dict_row) as db:
+            with psycopg.connect(get_database_url(), row_factory=dict_row) as db:
                 assert_runtime_role_is_not_superuser(db)
         except (PostgresConfigurationError, psycopg.Error) as exc:
             raise RuntimeError("PostgreSQL runtime configuration is invalid") from exc
