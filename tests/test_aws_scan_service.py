@@ -11,6 +11,7 @@ class FakeClient:
         assert operation in {
             "describe_instances", "describe_vpcs", "describe_subnets",
             "describe_security_groups", "describe_volumes", "describe_db_instances",
+            "list_backup_plans", "list_backup_vaults", "list_recovery_points_by_backup_vault",
         }
         return EmptyPaginator()
 
