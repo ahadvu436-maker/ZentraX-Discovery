@@ -43,7 +43,12 @@ def migrated_database_and_runtime_role():
         )
         admin.execute("GRANT CONNECT ON DATABASE zentrax_test TO zentrax_test_runtime")
         admin.execute("GRANT USAGE ON SCHEMA public TO zentrax_test_runtime")
-        admin.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON scans TO zentrax_test_runtime")
+        admin.execute(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON "
+            "cloud_connections, scans, assets, dependencies, findings, audit_events "
+            "TO zentrax_test_runtime"
+        )
+        admin.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zentrax_test_runtime")
         admin.execute(
             "INSERT INTO tenants (id, name) VALUES (%s, %s), (%s, %s)",
             (TENANT_A, "Tenant A", TENANT_B, "Tenant B"),
@@ -117,3 +122,70 @@ def test_transaction_local_tenant_context_is_cleared(monkeypatch):
             "SELECT current_setting('app.tenant_id', true)"
         ).fetchone()[0]
         assert value in (None, "")
+
+
+
+def test_fastapi_scan_endpoints_use_postgres_repository(monkeypatch):
+    """Exercise API create/read/report routes against the live RLS database."""
+    import hashlib
+    import json
+
+    from fastapi.testclient import TestClient
+
+    api_key = "test-only-tenant-a-api-key"
+    monkeypatch.setenv("ZENTRAX_DATABASE_URL", RUNTIME_DSN)
+    monkeypatch.setenv(
+        "ZENTRAX_TENANT_API_KEY_HASHES",
+        json.dumps({hashlib.sha256(api_key.encode()).hexdigest(): TENANT_A}),
+    )
+    monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({TENANT_A: "owner"}))
+
+    from backend.app.main import app
+
+    with TestClient(app) as client:
+        headers = {"X-API-Key": api_key}
+        created = client.post(
+            "/api/v1/scans",
+            headers=headers,
+            json={"authorization_reference": "AUTH-API-TEST", "scope": ["test-project"]},
+        )
+        assert created.status_code == 200, created.text
+        scan_id = created.json()["scan_id"]
+
+        scans = client.get("/api/v1/scans", headers=headers)
+        assert scans.status_code == 200
+        assert any(item["scan_id"] == scan_id for item in scans.json())
+
+        assets = client.get(f"/api/v1/scans/{scan_id}/assets", headers=headers)
+        assert assets.status_code == 200
+        assert len(assets.json()) == 4
+
+        dependencies = client.get(f"/api/v1/scans/{scan_id}/dependencies", headers=headers)
+        assert dependencies.status_code == 200
+        assert len(dependencies.json()) == 3
+
+        findings = client.get(f"/api/v1/scans/{scan_id}/findings", headers=headers)
+        assert findings.status_code == 200
+        assert len(findings.json()) == 2
+
+        report = client.get(f"/api/v1/scans/{scan_id}/report", headers=headers)
+        assert report.status_code == 200
+        assert report.json()["summary"]["asset_count"] == 4
+
+        audit = client.get("/api/v1/audit", headers=headers)
+        assert audit.status_code == 200
+        assert any(item["resource_id"] == scan_id for item in audit.json())
+
+        # A second tenant cannot read the first tenant's scan.
+        key_b = "test-only-tenant-b-api-key"
+        monkeypatch.setenv(
+            "ZENTRAX_TENANT_API_KEY_HASHES",
+            json.dumps({
+                hashlib.sha256(api_key.encode()).hexdigest(): TENANT_A,
+                hashlib.sha256(key_b.encode()).hexdigest(): TENANT_B,
+            }),
+        )
+        hidden = client.get(
+            f"/api/v1/scans/{scan_id}", headers={"X-API-Key": key_b}
+        )
+        assert hidden.status_code == 404
