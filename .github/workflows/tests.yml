@@ -85,6 +85,23 @@ jobs:
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -c "INSERT INTO tenants (id, name) VALUES ('11111111-1111-4111-8111-111111111111', 'Tenant A'), ('22222222-2222-4222-8222-222222222222', 'Tenant B')"
       - name: Verify PostgreSQL persistence and row-level tenant isolation
         run: pytest -q tests/test_postgres_authorization_integration.py
+      - name: Verify PostgreSQL backup and restore drill
+        env:
+          BACKUP_PATH: ${{ runner.temp }}/zentrax-ci-backup.dump
+          RESTORE_DSN: postgresql://postgres:postgres@localhost:5432/zentrax_restore
+        run: |
+          bash -n scripts/postgres_backup.sh scripts/postgres_restore.sh
+          ZENTRAX_POSTGRES_DSN="$POSTGRES_ADMIN_DSN" bash scripts/postgres_backup.sh "$BACKUP_PATH"
+          createdb --maintenance-db="$POSTGRES_ADMIN_DSN" zentrax_restore
+          ZENTRAX_RESTORE_DSN="$RESTORE_DSN" ZENTRAX_RESTORE_CONFIRM=YES \
+            bash scripts/postgres_restore.sh "$BACKUP_PATH"
+          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM tenants')" = "2"
+          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM scans')" -ge 1
+          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM audit_events')" -ge 1
+          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM audit_external_anchors')" = "0"
+          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_class WHERE relname='assets' AND relrowsecurity AND relforcerowsecurity")" = "1"
+          test "$(psql "$RESTORE_DSN" -X -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_trigger WHERE tgname='audit_events_no_update' AND NOT tgisinternal")" = "1"
+          echo "Backup checksum, archive integrity, restored tenant data, RLS flags, and append-only trigger verified."
 
   frontend-build:
     runs-on: ubuntu-latest
