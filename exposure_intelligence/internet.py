@@ -81,7 +81,7 @@ def analyze_internet_exposure(records: Iterable[dict[str, Any]]) -> dict[str, An
                 "asset_id": asset_id,
                 "severity": "info",
                 "code": "INTERNET_REACHABLE_ASSET_OBSERVED",
-                "message": "Evidence indicates this endpoint is internet-reachable; reachability alone is not a vulnerability.",
+                "message": "Internet reachability is an observed condition, not itself proof of a vulnerability; validate the service, exposure policy and supporting evidence.",
                 "evidence": {k: asset[k] for k in ("domain", "ip", "port", "service", "observed_at", "evidence_source")},
             })
     return {
