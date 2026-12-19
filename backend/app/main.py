@@ -346,6 +346,49 @@ def get_risk_analysis(scan_id: str, tenant_id: str = Depends(tenant), _: None = 
     return analyze_risks(assets, graph, backup)
 
 
+@app.get("/api/v1/scans/{scan_id}/dashboard")
+def get_scan_dashboard(
+    scan_id: str,
+    tenant_id: str = Depends(tenant),
+    _: None = Depends(require_permission(Permission.SCAN_READ)),
+) -> dict:
+    """Return tenant-scoped dashboard aggregates for one completed discovery scan."""
+    scan = get_scan(scan_id, tenant_id)
+    if scan is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    assets = get_assets(scan_id, tenant_id)
+    dependencies = get_dependencies(scan_id, tenant_id)
+    findings = get_findings(scan_id, tenant_id)
+    severity_counts = {
+        severity: sum(1 for finding in findings if finding["severity"] == severity)
+        for severity in ("critical", "high", "medium", "low", "info")
+    }
+    asset_type_counts: dict[str, int] = {}
+    provider_counts: dict[str, int] = {}
+    for asset in assets:
+        asset_type = asset.get("type", "unknown")
+        provider = asset.get("provider", "unknown")
+        asset_type_counts[asset_type] = asset_type_counts.get(asset_type, 0) + 1
+        provider_counts[provider] = provider_counts.get(provider, 0) + 1
+    return {
+        "scan": scan,
+        "summary": {
+            "asset_count": len(assets),
+            "dependency_count": len(dependencies),
+            "finding_count": len(findings),
+            "severity_counts": severity_counts,
+            "asset_type_counts": asset_type_counts,
+            "provider_counts": provider_counts,
+        },
+        "findings": findings,
+        "limitations": [
+            "Counts reflect only assets and evidence collected within this scan's approved scope.",
+            "Missing findings or dependencies do not prove the environment is secure or dependency-free.",
+            "Findings require customer validation; no remediation or restore operation is performed.",
+        ],
+    }
+
+
 @app.get("/api/v1/scans/{scan_id}/report")
 def get_report(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> dict:
     scan = get_scan(scan_id, tenant_id)
