@@ -29,15 +29,22 @@ digest="$(sha256sum "$tmp_dump" | awk '{print $1}')"
 printf '%s  %s\n' "$digest" "$(basename "$backup_path")" > "$tmp_sum"
 created_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 pg_dump_version="$(pg_dump --version)"
+pg_dump_major="$(printf '%s' "$pg_dump_version" | sed -E 's/.* ([0-9]+)(\\..*)?$/\\1/')"
+server_major="$(psql "$ZENTRAX_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_setting(''server_version_num'')::int / 10000')"
+if [[ "$pg_dump_major" != "$server_major" ]]; then
+  echo "pg_dump major version ($pg_dump_major) must match PostgreSQL server major version ($server_major)." >&2
+  exit 2
+fi
 database_name="$(psql "$ZENTRAX_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database()')"
-python - "$tmp_manifest" "$created_at" "$pg_dump_version" "$database_name" "$tmp_sum" "$backup_path" <<'PY'
+python - "$tmp_manifest" "$created_at" "$pg_dump_version" "$database_name" "$server_major" "$tmp_sum" "$backup_path" <<'PY'
 import json, pathlib, sys
-manifest, created, version, database, checksum_file, backup = sys.argv[1:]
+manifest, created, version, database, server_major, checksum_file, backup = sys.argv[1:]
 digest = pathlib.Path(checksum_file).read_text().split()[0]
 pathlib.Path(manifest).write_text(json.dumps({
     "format": "postgresql-custom",
     "created_at": created,
     "pg_dump_version": version,
+    "source_server_major": int(server_major),
     "source_database": database,
     "backup_file": pathlib.Path(backup).name,
     "sha256": digest,
