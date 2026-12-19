@@ -1,0 +1,15 @@
+[Unit]
+Description=ZentraX PostgreSQL backup health check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=zentrax-backup
+Group=zentrax-backup
+EnvironmentFile=/etc/zentrax/backup-monitor.env
+ExecStart=/opt/zentrax/scripts/postgres_backup_healthcheck.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
