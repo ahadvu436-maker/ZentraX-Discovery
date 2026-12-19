@@ -67,3 +67,84 @@ def test_production_refuses_insecure_cookie_configuration(monkeypatch):
     with TestClient(app()) as client:
         response = client.get(f"/auth/oidc/login/{uuid4()}")
     assert response.status_code == 503
+
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+import jwt
+
+
+def _session_token(tenant_id):
+    now = datetime.now(timezone.utc)
+    return jwt.encode({
+        "iss": browser_oidc.SESSION_ISSUER,
+        "aud": browser_oidc.SESSION_AUDIENCE,
+        "sub": "33333333-3333-4333-8333-333333333333",
+        "tenant_id": tenant_id,
+        "role": "security_admin",
+        "email": "operator@example.test",
+        "sid": "44444444-4444-4444-8444-444444444444",
+        "iat": now,
+        "exp": now + timedelta(hours=1),
+    }, "test-only-session-secret-that-is-long-enough", algorithm="HS256")
+
+
+def test_session_me_checks_server_side_revocation(monkeypatch):
+    configure(monkeypatch)
+    tenant_id = str(uuid4())
+    row = {
+        "id": "44444444-4444-4444-8444-444444444444",
+        "user_id": "33333333-3333-4333-8333-333333333333",
+        "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+        "revoked_at": datetime.now(timezone.utc),
+        "email": "operator@example.test",
+        "display_name": "Test Operator",
+        "role": "security_admin",
+    }
+
+    @contextmanager
+    def fake_tenant_connection(_tenant):
+        class Connection:
+            def execute(self, *_args):
+                class Result:
+                    def fetchone(self):
+                        return row
+                return Result()
+        yield Connection()
+
+    monkeypatch.setattr(browser_oidc, "tenant_connection", fake_tenant_connection)
+    with TestClient(app()) as client:
+        client.cookies.set(browser_oidc.SESSION_COOKIE, _session_token(tenant_id))
+        response = client.get("/auth/me")
+    assert response.status_code == 401
+    assert "revoked" in response.json()["detail"]
+
+
+def test_logout_revokes_database_session_and_clears_cookie(monkeypatch):
+    configure(monkeypatch)
+    tenant_id = str(uuid4())
+    executed = []
+
+    @contextmanager
+    def fake_tenant_connection(_tenant):
+        class Connection:
+            def execute(self, query, params):
+                executed.append((query, params))
+        yield Connection()
+
+    monkeypatch.setattr(browser_oidc, "tenant_connection", fake_tenant_connection)
+    with TestClient(app()) as client:
+        client.cookies.set(browser_oidc.SESSION_COOKIE, _session_token(tenant_id))
+        response = client.post(
+            "/auth/logout",
+            headers={"Origin": "https://app.example.test"},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"status": "logged_out"}
+    assert len(executed) == 1
+    assert "UPDATE user_sessions SET revoked_at=now()" in executed[0][0]
+    assert executed[0][1] == (
+        "44444444-4444-4444-8444-444444444444", tenant_id,
+    )
+    assert browser_oidc.SESSION_COOKIE in response.headers.get("set-cookie", "")
