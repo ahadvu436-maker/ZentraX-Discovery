@@ -1,0 +1,111 @@
+"""Read-only Google Cloud Asset Inventory connector.
+
+Requires explicit project IDs and Cloud Asset API search permission. Uses ADC
+(Application Default Credentials) unless a client is injected for tests.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+try:
+    from google.cloud import asset_v1
+    from google.protobuf.json_format import MessageToDict
+except ImportError:  # Optional provider dependency.
+    asset_v1 = MessageToDict = None
+
+
+@dataclass(frozen=True)
+class GcpScope:
+    project_ids: tuple[str, ...]
+
+    def validate(self) -> None:
+        if not self.project_ids or len(self.project_ids) > 100:
+            raise ValueError("Provide between 1 and 100 explicitly authorized GCP projects.")
+        for project in self.project_ids:
+            if (not isinstance(project, str) or not project or len(project) > 30
+                    or not project[0].islower()
+                    or not all(ch.islower() or ch.isdigit() or ch == "-" for ch in project)):
+                raise ValueError("Invalid GCP project ID in authorized scope.")
+        if len(set(self.project_ids)) != len(self.project_ids):
+            raise ValueError("Duplicate GCP project IDs are not allowed.")
+
+
+class GcpDiscoveryCollector:
+    def __init__(self, scope: GcpScope, client: Any | None = None):
+        scope.validate()
+        if client is None:
+            if asset_v1 is None:
+                raise RuntimeError("Install requirements-cloud.txt to use the GCP connector.")
+            client = asset_v1.AssetServiceClient()
+        self.scope, self.client = scope, client
+
+    def collect(self) -> dict[str, Any]:
+        assets: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        for project_id in self.scope.project_ids:
+            try:
+                request = {
+                    "scope": f"projects/{project_id}",
+                    "query": "",
+                    "asset_types": [],
+                }
+                for item in self.client.search_all_resources(request=request):
+                    asset_type = str(getattr(item, "asset_type", "unknown"))
+                    name = str(getattr(item, "name", ""))
+                    additional = getattr(item, "additional_attributes", {})
+                    if not isinstance(additional, dict):
+                        additional = {}
+                    assets.append({
+                        "provider": "gcp",
+                        "asset_type": _asset_type(asset_type),
+                        "resource_id": name,
+                        "name": str(getattr(item, "display_name", "") or name),
+                        "region": str(getattr(item, "location", "") or "global"),
+                        "project_id": project_id,
+                        "observed": {
+                            "asset_type": asset_type,
+                            "state": str(getattr(item, "state", "")),
+                            "additional_attributes": additional,
+                        },
+                        "evidence_source": "cloudasset.search_all_resources",
+                    })
+            except Exception as exc:
+                errors.append({
+                    "service": "cloud_asset_inventory",
+                    "project_id": project_id,
+                    "error": type(exc).__name__,
+                })
+        return {
+            "provider": "gcp",
+            "authorized_projects": list(self.scope.project_ids),
+            "assets": assets,
+            "collection_errors": errors,
+            "limitations": [
+                "Read-only Cloud Asset Inventory search; no resources are changed.",
+                "Coverage depends on enabled APIs, asset types indexed by Cloud Asset Inventory and IAM visibility.",
+                "Backup-related assets are discovered only when indexed and visible; this is not a restore test.",
+                "Collection errors or missing records do not prove resource absence.",
+            ],
+        }
+
+
+def _asset_type(value: str) -> str:
+    normalized = value.lower()
+    if "backup" in normalized or "restore" in normalized:
+        return "backup_configuration"
+    if "compute.googleapis.com/instance" in normalized:
+        return "compute_instance"
+    if "compute.googleapis.com/disk" in normalized:
+        return "block_storage_volume"
+    if "compute.googleapis.com/network" in normalized:
+        return "virtual_network"
+    if "compute.googleapis.com/subnetwork" in normalized:
+        return "network_subnet"
+    if "compute.googleapis.com/firewall" in normalized:
+        return "network_security_group"
+    if "sqladmin.googleapis.com/instance" in normalized:
+        return "database_instance"
+    if "storage.googleapis.com/bucket" in normalized:
+        return "storage_bucket"
+    return "cloud_resource"
