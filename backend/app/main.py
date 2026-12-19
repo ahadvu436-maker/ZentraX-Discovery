@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -17,7 +16,6 @@ from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_t
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
-API_KEY = os.getenv("ZENTRAX_API_KEY", "change-this-local-demo-key")
 
 app = FastAPI(
     title="ZentraX Discovery API",
