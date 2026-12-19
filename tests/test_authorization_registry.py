@@ -64,16 +64,20 @@ def test_authorization_fails_closed_for_invalid_or_expired_records(record):
         )
 
 
-def test_authorization_rejects_naive_timestamps_and_wildcard_scope():
+@pytest.mark.parametrize("wildcard", ["*", "123*", "us-?-1", "[123]"])
+def test_authorization_rejects_wildcard_scope(wildcard):
+    with pytest.raises(AuthorizationDenied):
+        verify_authorization_record(
+            approved_record(scope=[wildcard]), tenant_id="tenant-a",
+            reference="CHANGE-100", provider="aws",
+            requested_scope=[wildcard], now=NOW,
+        )
+
+
+def test_authorization_rejects_naive_timestamps():
     with pytest.raises(AuthorizationDenied):
         verify_authorization_record(
             approved_record(valid_from=datetime(2026, 12, 19)),
             tenant_id="tenant-a", reference="CHANGE-100", provider="aws",
-            requested_scope=["123456789012"], now=NOW,
-        )
-    with pytest.raises(AuthorizationDenied):
-        verify_authorization_record(
-            approved_record(scope=["*"]), tenant_id="tenant-a",
-            reference="CHANGE-100", provider="aws",
             requested_scope=["123456789012"], now=NOW,
         )
