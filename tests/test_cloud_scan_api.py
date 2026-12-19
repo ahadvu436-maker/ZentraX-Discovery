@@ -10,8 +10,12 @@ TENANT_ID = str(uuid.uuid4())
 
 
 def _client(monkeypatch):
-    monkeypatch.setenv("ZENTRAX_TENANT_ROLES", __import__("json").dumps({TENANT_ID: "owner"}))
-    main.app.dependency_overrides[main.tenant] = lambda: TENANT_ID
+    identity = {
+        "tenant_id": TENANT_ID,
+        "role": "owner",
+        "auth_type": "service_api_key",
+    }
+    main.app.dependency_overrides[main.get_request_identity] = lambda: identity
     return TestClient(main.app)
 
 
