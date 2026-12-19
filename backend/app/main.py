@@ -5,23 +5,31 @@ import json
 import os
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Initialize local persistence during application startup."""
+    init_db()
+    yield
+
+
 app = FastAPI(
     title="ZentraX Discovery API",
     version="0.1.0",
     description="Read-only infrastructure inventory and resilience gap assessment. Demo data only; customer connectors require explicit authorization.",
+    lifespan=lifespan,
 )
 
 def now() -> str:
@@ -66,10 +74,6 @@ def init_db() -> None:
         );
         """)
 
-@app.on_event("startup")
-def startup() -> None:
-    init_db()
-
 def tenant(x_api_key: str | None = Header(default=None)) -> str:
     try:
         return resolve_tenant(x_api_key)
@@ -95,9 +99,33 @@ def audit(db: sqlite3.Connection, tenant_id: str, action: str, resource_id: str 
     )
 
 class ScanRequest(BaseModel):
-    authorization_reference: str = Field(min_length=3, max_length=200, description="Customer authorization/ticket reference")
-    scope: list[str] = Field(min_length=1, max_length=30, description="Explicit resource/account identifiers in scope")
+    authorization_reference: str = Field(
+        min_length=3,
+        max_length=200,
+        description="Customer authorization/ticket reference",
+    )
+    scope: list[str] = Field(
+        min_length=1,
+        max_length=30,
+        description="Explicit resource/account identifiers in scope",
+    )
     provider: str = Field(default="demo", pattern="^demo$")
+
+    @field_validator("authorization_reference")
+    @classmethod
+    def validate_authorization_reference(cls, value: str) -> str:
+        if not value.strip() or value != value.strip():
+            raise ValueError("authorization_reference must not be blank or padded")
+        return value
+
+    @field_validator("scope")
+    @classmethod
+    def validate_scope(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() or item != item.strip() for item in value):
+            raise ValueError("scope entries must not be blank or padded")
+        if len(set(value)) != len(value):
+            raise ValueError("scope entries must be unique")
+        return value
 
 def demo_inventory(scan_id: str, tenant_id: str) -> tuple[list[dict], list[dict], list[dict]]:
     assets = [
