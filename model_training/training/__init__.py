@@ -1,0 +1,1 @@
+"""Explicit, offline-first training entry points."""
