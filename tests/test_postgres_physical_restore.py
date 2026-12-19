@@ -156,7 +156,7 @@ def test_archive_path_traversal_is_rejected(tmp_path: Path):
     target = tmp_path / "restore" / "pgdata"
     result = run_restore(tmp_path, archive, digest, target)
     assert result.returncode != 0
-    assert "unexpected archive path" in result.stderr.lower()
+    assert "unsafe archive path" in result.stderr.lower()
     assert not target.exists()
     assert not (tmp_path / "zentrax-escape.txt").exists()
 
