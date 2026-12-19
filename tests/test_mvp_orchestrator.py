@@ -96,3 +96,62 @@ def test_normalizer_does_not_invent_resource_ids():
         "assets": [{"provider": "azure", "asset_type": "cloud_resource", "name": "missing-id"}],
     })
     assert assets == []
+
+
+
+def test_unified_orchestrator_denies_before_provider_collection(monkeypatch):
+    from backend.app.auth.authorization import AuthorizationDenied
+
+    provider_called = False
+
+    def deny(**kwargs):
+        raise AuthorizationDenied("authorization not registered")
+
+    def collect(**kwargs):
+        nonlocal provider_called
+        provider_called = True
+        raise AssertionError("provider must not be contacted")
+
+    monkeypatch.setattr(mvp_orchestrator, "verify_registered_authorization", deny)
+    monkeypatch.setattr(mvp_orchestrator, "run_authorized_cloud_discovery", collect)
+
+    with pytest.raises(AuthorizationDenied):
+        mvp_orchestrator.run_unified_discovery(
+            provider="aws", tenant_id="tenant-a",
+            authorization_reference="MISSING",
+            account_id="123456789012", regions=("us-east-1",),
+        )
+
+    assert provider_called is False
+
+
+@pytest.mark.parametrize(
+    "provider,kwargs,expected_scope",
+    [
+        ("azure", {"subscription_ids": ("sub-a", "sub-b")}, ("sub-a", "sub-b")),
+        ("gcp", {"project_ids": ("project-a",)}, ("project-a",)),
+    ],
+)
+def test_unified_orchestrator_checks_provider_specific_scope(
+    monkeypatch, provider, kwargs, expected_scope
+):
+    verified = {}
+    monkeypatch.setattr(
+        mvp_orchestrator, "verify_registered_authorization",
+        lambda **values: verified.update(values),
+    )
+    monkeypatch.setattr(
+        mvp_orchestrator, "run_authorized_cloud_discovery",
+        lambda **values: {
+            "provider": provider, "assets": [],
+            "collection_errors": [], "limitations": [],
+        },
+    )
+
+    mvp_orchestrator.run_unified_discovery(
+        provider=provider, tenant_id="tenant-a",
+        authorization_reference="AUTH-SCOPE", **kwargs,
+    )
+
+    assert verified["requested_scope"] == expected_scope
+    assert verified["provider"] == provider
