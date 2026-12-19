@@ -1,0 +1,148 @@
+"""Scoped, read-only AWS inventory collector.
+
+This module only invokes AWS describe/list APIs. It never changes customer resources.
+Credentials must be supplied by the runtime's AWS credential chain or an injected
+boto3 session; do not put credentials in source files or request them in chat.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable
+
+try:
+    import boto3
+except ImportError:  # Keep the demo app usable without the optional AWS dependency.
+    boto3 = None  # type: ignore[assignment]
+
+
+@dataclass(frozen=True)
+class AwsScope:
+    account_id: str
+    regions: tuple[str, ...]
+
+    def validate(self) -> None:
+        if not self.account_id or not self.account_id.isdigit() or len(self.account_id) != 12:
+            raise ValueError("A 12-digit AWS account ID is required.")
+        if not self.regions or len(self.regions) > 20:
+            raise ValueError("Provide between 1 and 20 explicitly authorized AWS regions.")
+        if any(not r or len(r) > 32 for r in self.regions):
+            raise ValueError("Invalid AWS region in authorized scope.")
+
+
+class AwsDiscoveryCollector:
+    """Collect limited AWS inventory within an explicitly authorized account/region scope."""
+
+    def __init__(self, scope: AwsScope, session: Any | None = None,
+                 account_id_resolver: Callable[[Any], str] | None = None) -> None:
+        scope.validate()
+        if session is None:
+            if boto3 is None:
+                raise RuntimeError("Install boto3 to use the AWS connector.")
+            session = boto3.Session()
+        self.session = session
+        self.scope = scope
+        self._account_id_resolver = account_id_resolver or self._resolve_account_id
+
+    @staticmethod
+    def _resolve_account_id(session: Any) -> str:
+        sts = session.client("sts")
+        return str(sts.get_caller_identity().get("Account", ""))
+
+    def _verify_account(self) -> None:
+        actual = self._account_id_resolver(self.session)
+        if actual != self.scope.account_id:
+            raise PermissionError("AWS credentials do not match the authorized account scope.")
+
+    def collect(self) -> dict[str, Any]:
+        self._verify_account()
+        assets: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+
+        for region in self.scope.regions:
+            self._collect_region(region, assets, errors)
+
+        # S3 bucket listing is account-wide. It is called once and records metadata only.
+        try:
+            s3 = self.session.client("s3")
+            for bucket in s3.list_buckets().get("Buckets", []):
+                name = bucket.get("Name", "")
+                assets.append({
+                    "provider": "aws", "asset_type": "storage_bucket",
+                    "resource_id": f"arn:aws:s3:::{name}", "name": name,
+                    "region": "global-or-unresolved",
+                    "observed": {"creation_date": str(bucket.get("CreationDate", ""))},
+                    "evidence_source": "s3.list_buckets",
+                })
+        except Exception as exc:
+            errors.append({"service": "s3", "region": "global", "error": type(exc).__name__})
+
+        return {
+            "provider": "aws",
+            "account_id": self.scope.account_id,
+            "authorized_regions": list(self.scope.regions),
+            "assets": assets,
+            "collection_errors": errors,
+            "limitations": [
+                "Read-only inventory only; no configuration changes are made.",
+                "Coverage is limited to the resource types implemented by this connector.",
+                "A collection error or absent result is not proof that a resource does not exist.",
+                "S3 bucket listing is account-wide and requires explicit authorization for the account.",
+            ],
+        }
+
+    def _collect_region(self, region: str, assets: list[dict[str, Any]],
+                        errors: list[dict[str, str]]) -> None:
+        collectors = (
+            ("ec2", self._collect_ec2),
+            ("rds", self._collect_rds),
+        )
+        for service, collector in collectors:
+            try:
+                collector(region, assets)
+            except Exception as exc:
+                errors.append({"service": service, "region": region, "error": type(exc).__name__})
+
+    def _collect_ec2(self, region: str, assets: list[dict[str, Any]]) -> None:
+        client = self.session.client("ec2", region_name=region)
+        paginator = client.get_paginator("describe_instances")
+        for page in paginator.paginate():
+            for reservation in page.get("Reservations", []):
+                for instance in reservation.get("Instances", []):
+                    tags = {t.get("Key"): t.get("Value") for t in instance.get("Tags", [])}
+                    instance_id = instance.get("InstanceId", "")
+                    assets.append({
+                        "provider": "aws", "asset_type": "compute_instance",
+                        "resource_id": instance_id, "name": tags.get("Name", instance_id),
+                        "region": region,
+                        "observed": {
+                            "state": instance.get("State", {}).get("Name"),
+                            "instance_type": instance.get("InstanceType"),
+                            "vpc_id": instance.get("VpcId"),
+                            "subnet_id": instance.get("SubnetId"),
+                            "security_group_ids": [g.get("GroupId") for g in instance.get("SecurityGroups", [])],
+                            "tags": tags,
+                        },
+                        "evidence_source": "ec2.describe_instances",
+                    })
+
+    def _collect_rds(self, region: str, assets: list[dict[str, Any]]) -> None:
+        client = self.session.client("rds", region_name=region)
+        paginator = client.get_paginator("describe_db_instances")
+        for page in paginator.paginate():
+            for db in page.get("DBInstances", []):
+                db_id = db.get("DBInstanceIdentifier", "")
+                assets.append({
+                    "provider": "aws", "asset_type": "database_instance",
+                    "resource_id": db.get("DBInstanceArn", db_id), "name": db_id,
+                    "region": region,
+                    "observed": {
+                        "engine": db.get("Engine"),
+                        "engine_version": db.get("EngineVersion"),
+                        "status": db.get("DBInstanceStatus"),
+                        "storage_encrypted": db.get("StorageEncrypted"),
+                        "multi_az": db.get("MultiAZ"),
+                        "publicly_accessible": db.get("PubliclyAccessible"),
+                        "vpc_id": db.get("DBSubnetGroup", {}).get("VpcId"),
+                    },
+                    "evidence_source": "rds.describe_db_instances",
+                })
