@@ -77,3 +77,16 @@ def test_oidc_nonce_mismatch_is_rejected(monkeypatch):
             issuer="https://identity.example.com",audience="zentrax-discovery",
             expected_nonce="expected-nonce",
         )
+
+
+
+def test_oidc_multi_audience_requires_matching_azp(monkeypatch):
+    claims=base_claims()
+    claims["aud"]=["zentrax-discovery", "other-client"]
+    claims["azp"]="attacker-client"
+    monkeypatch.setattr(jwt,"decode",lambda *a,**k: claims)
+    with pytest.raises(OIDCAuthenticationError, match="authorized party"):
+        verify_oidc_token(
+            "signed.jwt",jwks_client=FakeJwks(),
+            issuer="https://identity.example.com",audience="zentrax-discovery",
+        )
