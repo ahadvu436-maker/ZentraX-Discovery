@@ -164,3 +164,17 @@ def test_s3_anchor_fails_closed_when_bucket_lock_is_not_enabled():
             tenant_id=TENANT, event_id=7, event_hash=EVENT_HASH,
             previous_hash=None, event_created_at="2026-12-19T12:00:00+00:00",
         )
+
+
+def test_external_anchor_verification_fails_if_current_chain_is_invalid():
+    repo = FakeAnchorRepository()
+    repo.anchors = [{
+        "anchor_id": "anchor-1", "through_event_id": 7, "event_hash": EVENT_HASH,
+        "bucket": "immutable-audit", "key": "tenant/7/hash.json", "version_id": "v1",
+    }]
+    store = FakeObjectStore()
+    result = verify_latest_external_anchor(
+        tenant_id=TENANT, anchor_repository=repo, object_store=store,
+        audit_repository=FakeAuditRepository(valid=False),
+    )
+    assert result == {"valid": False, "reason": "audit_chain_invalid"}
