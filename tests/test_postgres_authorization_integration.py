@@ -60,3 +60,54 @@ def test_real_postgres_persists_grants_and_enforces_rls_between_tenants():
     assert repo.revoke(tenant_id=tenant_a, grant_id=grant_a.grant_id) is True
     assert repo.get(tenant_id=tenant_a, grant_id=grant_a.grant_id) is None
     assert repo.get(tenant_id=tenant_b, grant_id=grant_b.grant_id) == grant_b
+
+
+def test_real_postgres_persists_scan_assets_with_tenant_row_level_isolation():
+    from backend.app.postgres_scan_repository import PostgresCloudScanRepository
+
+    store = PostgresCloudScanRepository(dsn=DSN)
+    tenant_a = "11111111-1111-4111-8111-111111111111"
+    tenant_b = "22222222-2222-4222-8222-222222222222"
+    saved = store.save_completed_scan(
+        tenant_id=tenant_a,
+        authorization_reference="customer-approved-scan-001",
+        provider="aws",
+        scope={"account_id": "123456789012", "regions": ["us-east-1"]},
+        result={
+            "assets": [{
+                "resource_id": "arn:aws:ec2:us-east-1:123456789012:instance/i-test",
+                "asset_type": "compute_instance",
+                "name": "integration-instance",
+                "region": "us-east-1",
+                "observed": {"state": "running"},
+                "evidence_source": "ec2.describe_instances",
+            }],
+            "collection_errors": [],
+            "limitations": ["Integration fixture only."],
+        },
+    )
+    assert saved["status"] == "succeeded"
+    assert saved["assets_discovered"] == 1
+
+    with psycopg.connect(DSN) as connection:
+        # No tenant context cannot read any scan or asset rows.
+        assert connection.execute("SELECT count(*) FROM scans").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM assets").fetchone()[0] == 0
+
+        connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_a,))
+        own = connection.execute(
+            "SELECT id, status FROM scans WHERE id = %s", (saved["scan_id"],)
+        ).fetchone()
+        own_asset = connection.execute(
+            "SELECT name, provider FROM assets WHERE scan_id = %s", (saved["scan_id"],)
+        ).fetchone()
+        assert own == (saved["scan_id"], "succeeded")
+        assert own_asset == ("integration-instance", "aws")
+
+        connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_b,))
+        assert connection.execute(
+            "SELECT count(*) FROM scans WHERE id = %s", (saved["scan_id"],)
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT count(*) FROM assets WHERE scan_id = %s", (saved["scan_id"],)
+        ).fetchone()[0] == 0
