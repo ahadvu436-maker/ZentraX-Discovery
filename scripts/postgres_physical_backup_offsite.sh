@@ -26,7 +26,7 @@ for tool in pg_basebackup pg_verifybackup; do
 done
 created_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 system_id="$(psql "$ZENTRAX_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -Atc 'SELECT system_identifier FROM pg_control_system()')"
-python - "$tmp/base/zentrax-backup-metadata.json" "$created_at" "$server_major" "$system_id" <<'PY'
+python - "$tmp/metadata.json" "$created_at" "$server_major" "$system_id" <<'PY'
 import json, pathlib, sys
 path, created, major, system_id = sys.argv[1:]
 pathlib.Path(path).write_text(json.dumps({
@@ -38,7 +38,7 @@ pathlib.Path(path).write_text(json.dumps({
     "wal_method": "stream",
 }, sort_keys=True, indent=2) + "\n")
 PY
-tar -C "$tmp" -czf "$tmp/physical-basebackup.tar.gz" base
+tar -C "$tmp" -czf "$tmp/physical-basebackup.tar.gz" base metadata.json
 age -r "$ZENTRAX_PHYSICAL_AGE_RECIPIENT" -o "$tmp/physical-basebackup.tar.gz.age" "$tmp/physical-basebackup.tar.gz"
 digest="$(sha256sum "$tmp/physical-basebackup.tar.gz" | awk '{print $1}')"
 key="${ZENTRAX_PHYSICAL_S3_PREFIX%/}/base/physical-$(date -u +%Y%m%dT%H%M%SZ)-$$.tar.gz.age"
