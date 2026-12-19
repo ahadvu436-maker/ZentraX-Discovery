@@ -299,8 +299,11 @@ def _scan_analysis_assets(scan_id: str, tenant_id: str) -> tuple[list[dict], lis
         assets = postgres_store.get_assets(tenant_id, scan_id)
         edge_rows = postgres_store.get_dependencies(tenant_id, scan_id)
         for asset in assets:
-            asset["category"] = asset["type"]
-            asset["depends_on"] = [edge["target_asset_id"] for edge in edge_rows if edge["source_asset_id"] == asset["id"]]
+            metadata = asset.get("metadata", {})
+            external_id = metadata.get("external_id") if isinstance(metadata, dict) else None
+            if external_id:
+                # Dependency analysis uses provider-native IDs from collected evidence.
+                asset["id"] = external_id
         return assets, edge_rows
     with connect() as db:
         asset_rows = db.execute("SELECT * FROM assets WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
