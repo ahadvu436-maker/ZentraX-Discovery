@@ -105,6 +105,8 @@ app = FastAPI(
 )
 app.include_router(authorization_admin_router)
 app.include_router(browser_oidc_router)
+from backend.app.exposure_routes import router as exposure_router
+app.include_router(exposure_router)
 
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
