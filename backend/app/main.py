@@ -516,6 +516,81 @@ class CloudScanRequest(BaseModel):
     project_ids: list[str] = Field(default_factory=list, max_length=100)
 
 
+@app.post("/api/v1/cloud-scan-jobs", status_code=202)
+def enqueue_authorized_cloud_scan(
+    payload: CloudScanRequest,
+    tenant_id: str = Depends(tenant),
+    _: None = Depends(require_permission(Permission.SCAN_CREATE)),
+) -> dict:
+    """Queue an explicitly scoped cloud scan for the separate PostgreSQL worker."""
+    if not use_postgres():
+        raise HTTPException(status_code=503, detail="Distributed cloud scan jobs require PostgreSQL mode.")
+    reference = payload.authorization_reference
+    if not reference.strip() or reference != reference.strip():
+        raise HTTPException(status_code=422, detail="Invalid authorization_reference")
+    if payload.provider == "aws":
+        if (not payload.account_id or not payload.account_id.isdigit()
+                or len(payload.account_id) != 12 or not payload.regions
+                or payload.subscription_ids or payload.project_ids):
+            raise HTTPException(status_code=422, detail="AWS requires a 12-digit account_id and regions only.")
+        scope = [payload.account_id, *payload.regions]
+    elif payload.provider == "azure":
+        if (payload.account_id or payload.regions or not payload.subscription_ids
+                or payload.project_ids):
+            raise HTTPException(status_code=422, detail="Azure requires subscription_ids only.")
+        scope = list(payload.subscription_ids)
+    else:
+        if (payload.account_id or payload.regions or payload.subscription_ids
+                or not payload.project_ids):
+            raise HTTPException(status_code=422, detail="GCP requires project_ids only.")
+        scope = list(payload.project_ids)
+    if len(scope) != len(set(scope)) or any(
+        not isinstance(item, str) or not item or item != item.strip()
+        for item in scope
+    ):
+        raise HTTPException(status_code=422, detail="Scope identifiers must be unique exact values.")
+    from backend.app.jobs import postgres_queue
+    try:
+        job_id = postgres_queue.enqueue(
+            tenant_id=tenant_id,
+            job_type="cloud_scan",
+            payload={
+                "provider": payload.provider,
+                "authorization_reference": reference,
+                "account_id": payload.account_id,
+                "regions": payload.regions,
+                "subscription_ids": payload.subscription_ids,
+                "project_ids": payload.project_ids,
+            },
+            max_attempts=3,
+        )
+    except (ValueError, psycopg.Error) as exc:
+        raise HTTPException(status_code=503, detail="Unable to enqueue the cloud scan job.") from exc
+    return {
+        "job_id": job_id, "status": "queued", "provider": payload.provider,
+        "read_only": True,
+        "notice": "The separate worker will revalidate tenant authorization and exact approved scope before contacting the cloud provider.",
+    }
+
+
+@app.get("/api/v1/cloud-scan-jobs/{job_id}")
+def get_cloud_scan_job(
+    job_id: str,
+    tenant_id: str = Depends(tenant),
+    _: None = Depends(require_permission(Permission.SCAN_READ)),
+) -> dict:
+    if not use_postgres():
+        raise HTTPException(status_code=503, detail="Distributed cloud scan jobs require PostgreSQL mode.")
+    from backend.app.jobs import postgres_queue
+    try:
+        job = postgres_queue.get_job(tenant_id=tenant_id, job_id=job_id)
+    except (ValueError, psycopg.Error) as exc:
+        raise HTTPException(status_code=503, detail="Unable to read cloud scan job status.") from exc
+    if job is None or job["job_type"] != "cloud_scan":
+        raise HTTPException(status_code=404, detail="Cloud scan job not found.")
+    return job
+
+
 @app.post("/api/v1/cloud-scans")
 def create_authorized_cloud_scan(
     payload: CloudScanRequest,
