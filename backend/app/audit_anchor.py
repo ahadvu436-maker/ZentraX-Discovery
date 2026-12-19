@@ -112,7 +112,10 @@ class S3ObjectLockAnchorStore:
                 existing = self.client.get_object(
                     Bucket=self.bucket, Key=key, VersionId=version_id
                 )
-                existing_payload = json.loads(existing["Body"].read())
+                existing_body = existing["Body"].read()
+                existing_payload = json.loads(existing_body)
+                if hashlib.sha256(existing_body).hexdigest() != metadata.get("anchor-sha256"):
+                    raise AuditAnchorError("Existing S3 anchor object digest does not match its metadata.")
                 if (existing_payload.get("tenant_id") != tenant_id
                         or existing_payload.get("through_event_id") != event_id
                         or existing_payload.get("event_hash") != event_hash):
@@ -294,12 +297,19 @@ def anchor_latest_audit_head(*, tenant_id: str,
 
 
 def verify_latest_external_anchor(*, tenant_id: str, anchor_repository: Any | None = None,
-                                  object_store: Any | None = None) -> dict[str, Any]:
+                                  object_store: Any | None = None,
+                                  audit_repository: Any | None = None) -> dict[str, Any]:
     tenant_id = str(UUID(tenant_id))
     if anchor_repository is None:
         anchor_repository = PostgresAuditAnchorRepository()
     if object_store is None:
         object_store = S3ObjectLockAnchorStore()
+    if audit_repository is None:
+        from backend.app.postgres_audit_chain import PostgresAuditChainRepository
+        audit_repository = PostgresAuditChainRepository()
+    chain = audit_repository.verify(tenant_id=tenant_id)
+    if not chain.get("valid"):
+        return {"valid": False, "reason": "audit_chain_invalid"}
     anchors = anchor_repository.list_anchors(tenant_id=tenant_id, limit=1)
     if not anchors:
         return {"valid": False, "reason": "no_external_anchor"}
