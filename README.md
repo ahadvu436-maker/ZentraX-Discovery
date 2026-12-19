@@ -8,12 +8,12 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - Tenant-specific API key authentication maps SHA-256 key hashes to tenant IDs; missing or invalid configuration fails closed.
 - RBAC enforced on API routes with Owner/Admin/Analyst/Viewer roles; unmapped tenants default to Viewer.
 - Local environment-backed secret provider, Fernet field-encryption helper, HMAC audit-chain verification helper, and per-process API rate limiting.
-- AWS read-only collector implemented for EC2 instances, VPCs, subnets, security groups, EBS volumes, RDS database instances and account-wide S3 bucket names/creation metadata.
+- AWS read-only collector implemented for EC2 instances, VPCs, subnets, security groups, EBS volumes, RDS, S3 bucket metadata, AWS Backup plans, vaults and recovery-point metadata.
 - AWS collector verifies that the active credentials resolve to the explicitly authorized 12-digit AWS account before collecting.
 - AWS collector reports service-level collection errors and known coverage limitations.
-- Unit tests cover scope validation, account mismatch rejection, inventory normalization and partial collection errors. Run them locally with `pip install -r requirements-aws.txt && pytest -q`.
+- Unit tests cover scope validation, account mismatch rejection, inventory normalization and partial collection errors. Run them locally with `pip install -r requirements-cloud.txt && pytest -q`.
 
-**Not implemented yet:** Azure/GCP/on-prem collectors, AWS Backup collection, full production tenant isolation verification and identity lifecycle, PostgreSQL migration, background scan workers, production dashboard, dependency graph from live provider data, and production-grade evidence-backed risk analysis.
+**Not implemented yet:** on-prem collectors, full production tenant isolation verification and identity lifecycle, PostgreSQL migration, background scan workers, production dashboard, dependency graph from live provider data, and production-grade evidence-backed risk analysis.
 
 ## Planned MVP capabilities
 
@@ -30,7 +30,7 @@ See [Security Core controls and limitations](docs/SECURITY_CORE.md) for role per
 
 This MVP is read-only by design. It does not exploit systems, change configurations, delete/restart resources, perform remediation, or initiate recovery. Run collectors only with written customer authorization and appropriately scoped read-only credentials. Never place cloud credentials in API request bodies, source code, chat messages or committed files. The included demo provider uses synthetic data only.
 
-The AWS collector uses the runtime's AWS credential chain or an injected boto3 session. It does not accept credentials from an API request. S3 bucket listing is account-wide, so explicit authorization for the AWS account is required even when EC2/RDS collection is region-scoped.
+AWS uses the runtime credential chain or an injected boto3 session; S3 bucket listing is account-wide and requires explicit account authorization. Azure uses DefaultAzureCredential and Azure Resource Graph for explicitly supplied subscription IDs. GCP uses Application Default Credentials and Cloud Asset Inventory for explicitly supplied project IDs. No provider accepts credentials in API request bodies.
 
 A missing asset or collection error is not proof that a resource does not exist. Review collection errors, permissions and coverage limitations before interpreting results.
 
@@ -54,7 +54,7 @@ uvicorn backend.app.main:app --reload
 
 Open http://127.0.0.1:8000/docs
 
-## AWS connector dependencies and tests
+## Cloud connector dependencies and tests
 
 ```bash
 pip install -r requirements-aws.txt
@@ -76,4 +76,4 @@ Copy `.env.example` to `.env`. Never commit real credentials. Production deploym
 
 ## Project status
 
-Early MVP engineering in progress. The AWS collector is an initial, limited vertical slice—not a complete cloud inventory product and not a production security certification. No production security or recovery guarantee is implied.
+Early MVP engineering in progress. The AWS, Azure and GCP connectors are limited read-only inventory vertical slices—not complete cloud inventory products or production security certifications. Coverage depends on provider APIs, permissions and indexed resource types. No production security or recovery guarantee is implied.
