@@ -62,6 +62,27 @@ class PostgresCloudJobRepository:
         with self._connect() as conn:
             with conn.cursor() as cur:
                 self._set_tenant(cur, tenant_id)
+                # Recover jobs abandoned by a crashed worker after a bounded lease.
+                cur.execute(
+                    """UPDATE cloud_discovery_jobs
+                    SET status=CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
+                        locked_at=NULL, worker_id=NULL,
+                        last_error='worker_lease_expired', updated_at=now(),
+                        completed_at=CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END
+                    WHERE tenant_id=%s AND status='running'
+                      AND locked_at < now() - interval '10 minutes'""",
+                    (tenant_id,),
+                )
+                cur.execute(
+                    """UPDATE scans s SET
+                        status=CASE WHEN j.status='failed' THEN 'failed' ELSE 'queued' END,
+                        completed_at=CASE WHEN j.status='failed' THEN now() ELSE NULL END
+                    FROM cloud_discovery_jobs j
+                    WHERE s.tenant_id=%s AND j.tenant_id=s.tenant_id
+                      AND j.scan_id=s.id AND j.last_error='worker_lease_expired'
+                      AND s.status='running'""",
+                    (tenant_id,),
+                )
                 cur.execute(
                     """SELECT id, scan_id, grant_id, provider, scope, attempts, max_attempts
                     FROM cloud_discovery_jobs
