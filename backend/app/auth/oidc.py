@@ -48,14 +48,18 @@ def verify_oidc_token(
         raise OIDCAuthenticationError("verified email claim is required")
     if require_mfa:
         amr = claims.get("amr", [])
-        acr = claims.get("acr", "")
-        has_mfa = isinstance(amr,list) and any(
-            isinstance(item,str) and item.lower() in MFA_AMR_VALUES for item in amr
-        )
-        # ACR values are provider-specific; require an explicitly configured
-        # MFA ACR prefix rather than trusting any non-empty ACR string.
+        normalized = {item.lower() for item in amr if isinstance(item, str)} if isinstance(amr, list) else set()
+        factor_classes = set()
+        if normalized.intersection({"pwd", "pin", "passphrase"}):
+            factor_classes.add("knowledge")
+        if normalized.intersection({"otp", "sms", "hwk", "swk", "webauthn"}):
+            factor_classes.add("possession")
+        if normalized.intersection({"face", "fpt", "iris", "retina"}):
+            factor_classes.add("biometric")
+        # Accept an explicit provider MFA marker or at least two distinct factors.
+        # Do not treat a lone OTP or an arbitrary non-empty ACR as MFA proof.
         mfa_acr = claims.get("zentrax_mfa_verified") is True
-        if not (has_mfa or mfa_acr):
+        if not (("mfa" in normalized) or len(factor_classes) >= 2 or mfa_acr):
             raise OIDCAuthenticationError("MFA-authenticated session is required")
     return OIDCIdentity(
         issuer=claims["iss"], subject=subject, email=email,
