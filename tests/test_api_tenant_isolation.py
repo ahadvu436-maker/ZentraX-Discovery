@@ -15,6 +15,7 @@ def test_two_tenants_are_isolated_across_all_scan_resources(monkeypatch, tmp_pat
     key_b = "tenant-b-test-secret"
     mapping = {_hash(key_a): "tenant-a", _hash(key_b): "tenant-b"}
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps(mapping))
+    monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"tenant-a": "owner", "tenant-b": "owner"}))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "tenant-isolation.db")
 
     headers_a = {"X-API-Key": key_a}
@@ -80,6 +81,7 @@ def test_api_rejects_requests_without_a_valid_tenant_key(monkeypatch, tmp_path):
         "ZENTRAX_TENANT_API_KEY_HASHES",
         json.dumps({_hash("known-secret"): "tenant-a"}),
     )
+    monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"tenant-a": "owner"}))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "unauthorized.db")
 
     with TestClient(main.app) as client:
