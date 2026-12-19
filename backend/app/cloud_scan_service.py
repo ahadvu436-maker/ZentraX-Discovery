@@ -1,13 +1,20 @@
-"""Unified read-only dispatch for explicitly authorized cloud discovery scopes.
+"""Authorization-gated, read-only dispatch for cloud discovery.
 
-This service adapter deliberately does not expose credentials or create an HTTP route.
-The caller must verify written customer authorization and resolve provider identities
-server-side before invoking it.
+A caller must load a grant from a trusted server-side authorization store and
+resolve credentials from a tenant-bound server-side secret/role provider first.
+No HTTP route should pass raw credentials or client-supplied grant objects here.
 """
 from __future__ import annotations
 
 from typing import Any
 
+from backend.app.cloud_authorization import (
+    CloudAuthorizationGrant,
+    CloudAuthorizationError,
+    CloudCredentialResolver,
+    ResolvedCloudCredential,
+    validate_requested_scope,
+)
 from backend.app.aws_scan_service import run_authorized_aws_discovery
 from connectors.azure.collector import AzureDiscoveryCollector, AzureScope
 from connectors.gcp.collector import GcpDiscoveryCollector, GcpScope
@@ -15,38 +22,71 @@ from connectors.gcp.collector import GcpDiscoveryCollector, GcpScope
 
 def run_authorized_cloud_discovery(
     *,
+    tenant_id: str,
+    grant: CloudAuthorizationGrant,
+    credential_resolver: CloudCredentialResolver,
     provider: str,
     account_id: str | None = None,
     regions: tuple[str, ...] = (),
     subscription_ids: tuple[str, ...] = (),
     project_ids: tuple[str, ...] = (),
-    aws_session: Any | None = None,
-    azure_client: Any | None = None,
-    azure_credential: Any | None = None,
-    gcp_client: Any | None = None,
 ) -> dict[str, Any]:
-    """Dispatch to one provider collector using only its explicit authorized scope."""
-    normalized = provider.strip().lower() if isinstance(provider, str) else ""
-    if normalized == "aws":
-        if subscription_ids or project_ids or not account_id:
-            raise ValueError("AWS requires account_id and regions only.")
+    """Run inventory only after tenant, grant, exact scope and credential checks."""
+    if not isinstance(tenant_id, str) or not tenant_id.strip():
+        raise CloudAuthorizationError("An authenticated tenant context is required.")
+    validate_requested_scope(
+        grant,
+        provider=provider,
+        account_id=account_id,
+        regions=regions,
+        subscription_ids=subscription_ids,
+        project_ids=project_ids,
+    )
+    if grant.tenant_id != tenant_id:
+        raise CloudAuthorizationError("The authorization grant belongs to another tenant.")
+
+    resolved = credential_resolver.resolve(
+        tenant_id=tenant_id,
+        provider=provider,
+        credential_reference=grant.credential_reference,
+    )
+    if not isinstance(resolved, ResolvedCloudCredential):
+        raise CloudAuthorizationError("The credential resolver returned an invalid result.")
+
+    if provider == "aws":
+        if resolved.session is None:
+            raise CloudAuthorizationError("No server-side AWS session is available for this grant.")
         result = run_authorized_aws_discovery(
-            account_id=account_id, regions=regions, session=aws_session
+            account_id=grant.account_id or "",
+            regions=grant.regions,
+            session=resolved.session,
         )
-    elif normalized == "azure":
-        if account_id or regions or project_ids or not subscription_ids:
-            raise ValueError("Azure requires subscription_ids only.")
+    elif provider == "azure":
+        if resolved.client is None and resolved.credential is None:
+            raise CloudAuthorizationError("No server-side Azure credential is available for this grant.")
         result = AzureDiscoveryCollector(
-            AzureScope(subscription_ids), client=azure_client,
-            credential=azure_credential,
+            AzureScope(grant.subscription_ids),
+            client=resolved.client,
+            credential=resolved.credential,
         ).collect()
-    elif normalized == "gcp":
-        if account_id or regions or subscription_ids or not project_ids:
-            raise ValueError("GCP requires project_ids only.")
+    elif provider == "gcp":
+        if resolved.client is None:
+            raise CloudAuthorizationError("No server-side GCP client is available for this grant.")
         result = GcpDiscoveryCollector(
-            GcpScope(project_ids), client=gcp_client
+            GcpScope(grant.project_ids), client=resolved.client
         ).collect()
     else:
-        raise ValueError("Unsupported cloud provider. Choose aws, azure or gcp.")
+        raise CloudAuthorizationError("Unsupported cloud provider.")
 
-    return {**result, "read_only": True}
+    # Return only opaque authorization metadata, never the credential or resolver object.
+    return {
+        **result,
+        "read_only": True,
+        "authorization": {
+            "grant_id": grant.grant_id,
+            "authorization_reference": grant.authorization_reference,
+            "tenant_id": grant.tenant_id,
+            "provider": grant.provider,
+            "credential_reference": grant.credential_reference,
+        },
+    }
