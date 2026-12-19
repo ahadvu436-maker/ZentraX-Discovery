@@ -101,7 +101,7 @@ def test_real_postgres_persists_scan_assets_with_tenant_row_level_isolation():
         own_asset = connection.execute(
             "SELECT name, provider FROM assets WHERE scan_id = %s", (saved["scan_id"],)
         ).fetchone()
-        assert own == (saved["scan_id"], "succeeded")
+        assert (str(own[0]), own[1]) == (saved["scan_id"], "succeeded")
         assert own_asset == ("integration-instance", "aws")
 
         connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_b,))
