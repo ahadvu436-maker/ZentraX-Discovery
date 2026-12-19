@@ -118,7 +118,7 @@ def heartbeat(*, tenant_id: str, job_id: str, worker_id: str,
 
 
 def finish(*, tenant_id: str, job_id: str, worker_id: str,
-           success: bool, error: str | None = None) -> None:
+           success: bool, error: str | None = None, retryable: bool = True) -> None:
     tenant = normalize_tenant_id(tenant_id)
     try:
         job_uuid = str(UUID(job_id))
@@ -137,7 +137,7 @@ def finish(*, tenant_id: str, job_id: str, worker_id: str,
         if row is None:
             raise PostgresJobQueueError("job lease not found for this tenant/worker")
         status = "succeeded" if success else (
-            "failed" if row["attempts"] >= row["max_attempts"] else "queued"
+            "queued" if retryable and row["attempts"] < row["max_attempts"] else "failed"
         )
         retry_at = now + timedelta(seconds=min(300, 2 ** row["attempts"]))
         conn.execute(
@@ -163,3 +163,25 @@ def cancel(*, tenant_id: str, job_id: str) -> None:
         ).rowcount
     if changed != 1:
         raise PostgresJobQueueError("queued job not found for this tenant")
+
+
+
+def get_job(*, tenant_id: str, job_id: str) -> dict[str, Any] | None:
+    tenant = normalize_tenant_id(tenant_id)
+    try:
+        job_uuid = str(UUID(job_id))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    with tenant_connection(tenant) as conn:
+        row = conn.execute(
+            """SELECT id,tenant_id,job_type,status,attempts,max_attempts,
+                      run_at,lease_expires_at,last_error,created_at,updated_at
+               FROM discovery_jobs WHERE id=%s AND tenant_id=%s""",
+            (job_uuid, tenant),
+        ).fetchone()
+    if row is None:
+        return None
+    result = dict(row)
+    result["id"] = str(result["id"])
+    result["tenant_id"] = str(result["tenant_id"])
+    return result
