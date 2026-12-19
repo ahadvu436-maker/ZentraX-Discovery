@@ -5,12 +5,13 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 ## Current implementation status
 
 - FastAPI demo API with synthetic demo data.
+- Tenant-specific API key authentication maps SHA-256 key hashes to tenant IDs; missing or invalid configuration fails closed.
 - AWS read-only collector implemented for EC2 instances, RDS database instances and account-wide S3 bucket names/creation metadata.
 - AWS collector verifies that the active credentials resolve to the explicitly authorized 12-digit AWS account before collecting.
 - AWS collector reports service-level collection errors and known coverage limitations.
 - Unit tests cover scope validation, account mismatch rejection, inventory normalization and partial collection errors. Run them locally with `pip install -r requirements-aws.txt && pytest -q`.
 
-**Not implemented yet:** Azure/GCP/on-prem collectors, VPC/subnet/security-group/EBS/AWS Backup collection, production tenant identity and isolation, PostgreSQL migration, background scan workers, production dashboard, dependency graph from live provider data, and production-grade evidence-backed risk analysis.
+**Not implemented yet:** Azure/GCP/on-prem collectors, VPC/subnet/security-group/EBS/AWS Backup collection, full production tenant isolation verification and identity lifecycle, PostgreSQL migration, background scan workers, production dashboard, dependency graph from live provider data, and production-grade evidence-backed risk analysis.
 
 ## Planned MVP capabilities
 
