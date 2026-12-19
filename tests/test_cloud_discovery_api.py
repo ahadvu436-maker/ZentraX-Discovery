@@ -38,3 +38,5 @@ def test_main_api_registers_async_cloud_discovery_job_routes():
     paths = app.openapi()["paths"]
     assert paths["/api/v1/cloud-discovery"]["post"]["responses"]["202"]
     assert "get" in paths["/api/v1/cloud-discovery/jobs/{job_id}"]
+    assert "get" in paths["/api/v1/cloud-discovery/audit/events"]
+    assert "get" in paths["/api/v1/cloud-discovery/audit/verify"]
