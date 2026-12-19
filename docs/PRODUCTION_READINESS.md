@@ -25,9 +25,10 @@ This is the single tracking plan for completing the product. Status is evidence-
 - Shared product API request-identity dependency added on the development branch. Product routes that use the existing `tenant` and `require_permission` dependencies can now authenticate either a server-validated browser session or a retained service API key.
 - Browser-session authorization now uses the current database membership role rather than requiring the role claim embedded at login to remain unchanged. A changed/invalid browser cookie does not silently downgrade to API-key authentication.
 - Added focused tests for live-role use, invalid-cookie downgrade rejection and service-key compatibility.
-- Commit sequence: `d109e8e`, `9777b28`, `34b0c06`, `0d33d90`, `077bbf8`, `24795af`, `296064a`, `f39c232`.
-- CI for current head `f39c232b02bdda885a9830bde6f14a5b29ba5ca2` was queued when recorded; test outcome is NOT YET VERIFIED.
-- Remaining identity work: route-by-route audit (including admin routers and every protected endpoint), full RBAC negative tests, browser CSRF review, invitation/provisioning, refresh/recovery policy and end-to-end dashboard session flow.
+- Commit sequence includes shared identity work (`d109e8e` through `843cc0e`) and subsequent CSRF changes (`92e1121`, `d00c766`, `21f92a5`).
+- Latest verified CI before the CSRF changes: Tests, Security checks and Dashboard build all PASS on `843cc0e`. The new CSRF changes require fresh CI verification.
+- Browser-session CSRF Origin validation now rejects missing, malformed and cross-origin `Origin` headers on unsafe `/api/*` requests; safe reads and service API-key-only requests are not subject to this browser-cookie check. Focused unit tests cover the allow/deny cases. End-to-end browser/dashboard behavior and deployed proxy configuration remain NOT TESTED.
+- Remaining identity work: route-by-route audit (including admin routers and every protected endpoint), full RBAC negative tests, invitation/provisioning, refresh/recovery policy and end-to-end dashboard session flow.
 
 ## Workstreams and acceptance criteria
 
@@ -36,7 +37,8 @@ This is the single tracking plan for completing the product. Status is evidence-
 - [ ] Enforce permissions from the current database membership on every request; do not trust stale role claims.
 - [ ] Add safe user invitation/provisioning, membership changes, role changes and immediate revocation with audit events.
 - [ ] Implement recovery policy (recovery codes or enterprise IdP recovery); never build insecure email-only account takeover.
-- [ ] Decide refresh/session renewal policy, rotation, concurrent-session limits and CSRF protections.
+- [ ] Decide refresh/session renewal policy, rotation and concurrent-session limits.
+- [ ] Verify CSRF protection in the deployed dashboard/browser flow, including trusted-origin configuration and reverse-proxy behavior.
 - [ ] Add WebAuthn/passkey enrollment only after a reviewed ceremony and recovery design.
 - Acceptance: route-by-route auth matrix, negative authorization tests, session revocation tests, migration tests and live IdP test evidence.
 
