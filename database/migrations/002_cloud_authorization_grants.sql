@@ -2,7 +2,7 @@
 -- Credentials are represented only by opaque references; never store cloud secrets here.
 CREATE TABLE IF NOT EXISTS cloud_authorization_grants (
     grant_id TEXT PRIMARY KEY,
-    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     authorization_reference TEXT NOT NULL,
     provider TEXT NOT NULL CHECK (provider IN ('aws', 'azure', 'gcp')),
     credential_reference TEXT NOT NULL,
@@ -30,5 +30,5 @@ DROP POLICY IF EXISTS cloud_authorization_grants_tenant_policy
     ON cloud_authorization_grants;
 CREATE POLICY cloud_authorization_grants_tenant_policy
     ON cloud_authorization_grants
-    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''))
-    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), ''));
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
