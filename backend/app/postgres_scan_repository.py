@@ -93,3 +93,75 @@ class PostgresCloudScanRepository:
             "assets_discovered": saved,
             "collection_errors": len(errors),
         }
+
+    def create_queued_scan(self, *, tenant_id: str, authorization_reference: str,
+                           provider: str, scope: dict[str, Any]) -> str:
+        tenant_id = self._tenant_uuid(tenant_id)
+        scan_id = str(uuid4())
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(
+                    """INSERT INTO scans
+                    (id, tenant_id, status, authorization_reference, scope)
+                    VALUES (%s, %s, 'queued', %s, %s::jsonb)""",
+                    (scan_id, tenant_id, authorization_reference,
+                     json.dumps(scope, sort_keys=True)),
+                )
+        return scan_id
+
+    def complete_queued_scan(self, *, tenant_id: str, scan_id: str,
+                              provider: str, scope: dict[str, Any],
+                              result: dict[str, Any]) -> str:
+        tenant_id = self._tenant_uuid(tenant_id)
+        scan_id = str(UUID(scan_id))
+        assets = result.get("assets")
+        errors = result.get("collection_errors")
+        if not isinstance(assets, list) or not isinstance(errors, list):
+            raise ValueError("Cloud collector returned an invalid result.")
+        status = "partial" if errors else "succeeded"
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(
+                    "SELECT status FROM scans WHERE tenant_id=%s AND id=%s FOR UPDATE",
+                    (tenant_id, scan_id),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise PostgresScanStoreError("Queued scan does not exist for this tenant.")
+                if row[0] in {"succeeded", "partial"}:
+                    return row[0]
+                if row[0] != "running":
+                    raise PostgresScanStoreError("Scan is not in a running state.")
+                for asset in assets:
+                    if not isinstance(asset, dict):
+                        raise ValueError("Cloud collector returned an invalid asset.")
+                    external_id = asset.get("resource_id")
+                    if not isinstance(external_id, str) or not external_id:
+                        raise ValueError("Cloud asset is missing its external resource ID.")
+                    evidence = {
+                        "observed": asset.get("observed") or {},
+                        "evidence_source": asset.get("evidence_source"),
+                        "collection_limitations": result.get("limitations") or [],
+                    }
+                    cursor.execute(
+                        """INSERT INTO assets
+                        (id, tenant_id, scan_id, provider, external_id, asset_type,
+                         name, region, evidence)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                        ON CONFLICT (tenant_id, scan_id, provider, external_id)
+                        DO UPDATE SET evidence=EXCLUDED.evidence,
+                            name=EXCLUDED.name, region=EXCLUDED.region""",
+                        (str(uuid4()), tenant_id, scan_id, provider, external_id,
+                         str(asset.get("asset_type") or "cloud_resource"),
+                         str(asset.get("name") or external_id),
+                         str(asset.get("region") or "global"),
+                         json.dumps(evidence, sort_keys=True, default=str)),
+                    )
+                cursor.execute(
+                    "UPDATE scans SET status=%s, completed_at=now() "
+                    "WHERE tenant_id=%s AND id=%s",
+                    (status, tenant_id, scan_id),
+                )
+        return status
