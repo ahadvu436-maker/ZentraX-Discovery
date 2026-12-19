@@ -330,3 +330,8 @@ def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permis
 # Tenant-authenticated external-model assistant endpoint.
 from backend.app.asi_api import router as asi_router
 app.include_router(asi_router)
+
+
+# Customer-authorized cloud discovery uses PostgreSQL and server-side role assumption.
+from backend.app.cloud_discovery_api import router as cloud_discovery_router
+app.include_router(cloud_discovery_router)
