@@ -47,7 +47,7 @@ class FakeConnection:
 def make_grant():
     return CloudAuthorizationGrant(
         grant_id="grant-001",
-        tenant_id="tenant-a",
+        tenant_id="11111111-1111-4111-8111-111111111111",
         authorization_reference="CUSTOMER-AUTH-001",
         provider="aws",
         credential_reference="vault://tenant-a/aws-readonly",
@@ -71,10 +71,10 @@ def test_save_validates_grant_and_sets_transaction_local_tenant():
     repo, cursor = repository_for(FakeCursor())
     repo.save(make_grant())
     assert "set_config('app.tenant_id'" in cursor.calls[0][0]
-    assert cursor.calls[0][1] == ("tenant-a",)
+    assert cursor.calls[0][1] == ("11111111-1111-4111-8111-111111111111",)
     insert_sql, values = cursor.calls[1]
     assert "INSERT INTO cloud_authorization_grants" in insert_sql
-    assert values[1] == "tenant-a"
+    assert values[1] == "11111111-1111-4111-8111-111111111111"
     assert values[4] == "vault://tenant-a/aws-readonly"
     assert "access_key" not in insert_sql.lower()
 
@@ -88,29 +88,29 @@ def test_get_uses_tenant_filter_and_returns_validated_grant():
         list(grant.regions), [], [], ["inventory.read"],
     )
     repo, cursor = repository_for(FakeCursor(row))
-    loaded = repo.get(tenant_id="tenant-a", grant_id="grant-001")
+    loaded = repo.get(tenant_id="11111111-1111-4111-8111-111111111111", grant_id="grant-001")
     assert loaded == grant
     query, params = cursor.calls[1]
     assert "tenant_id = %s" in query
     assert "revoked_at IS NULL" in query
-    assert params == ("tenant-a", "grant-001")
+    assert params == ("11111111-1111-4111-8111-111111111111", "grant-001")
 
 
 def test_get_returns_none_for_missing_or_revoked_grant():
     repo, _ = repository_for(FakeCursor(None))
-    assert repo.get(tenant_id="tenant-a", grant_id="missing") is None
+    assert repo.get(tenant_id="11111111-1111-4111-8111-111111111111", grant_id="missing") is None
 
 
 def test_revoke_is_tenant_scoped_and_reports_whether_row_changed():
     repo, cursor = repository_for(FakeCursor(("grant-001",)))
-    assert repo.revoke(tenant_id="tenant-a", grant_id="grant-001") is True
+    assert repo.revoke(tenant_id="11111111-1111-4111-8111-111111111111", grant_id="grant-001") is True
     query, params = cursor.calls[1]
     assert "WHERE tenant_id = %s AND grant_id = %s" in query
-    assert params == ("tenant-a", "grant-001")
+    assert params == ("11111111-1111-4111-8111-111111111111", "grant-001")
 
 
 def test_missing_postgres_dsn_fails_closed(monkeypatch):
     monkeypatch.delenv("ZENTRAX_POSTGRES_DSN", raising=False)
     repo = PostgresCloudAuthorizationRepository()
     with pytest.raises(PostgresAuthorizationStoreError, match="DSN is required"):
-        repo.get(tenant_id="tenant-a", grant_id="grant-001")
+        repo.get(tenant_id="11111111-1111-4111-8111-111111111111", grant_id="grant-001")
