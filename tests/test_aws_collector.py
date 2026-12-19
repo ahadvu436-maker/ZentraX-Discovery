@@ -17,15 +17,16 @@ class FakePaginator:
 
 
 class FakeClient:
-    def __init__(self, *, pages=None, buckets=None, error=None):
+    def __init__(self, *, pages=None, buckets=None, error=None, error_operation=None):
         self.pages = pages or []
         self.buckets = buckets or []
         self.error = error
+        self.error_operation = error_operation
         self.paginator_names = []
 
     def get_paginator(self, operation):
         self.paginator_names.append(operation)
-        if self.error:
+        if self.error and (self.error_operation is None or self.error_operation == operation):
             raise self.error
         return FakePaginator(self.pages)
 
@@ -140,7 +141,11 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
 
 def test_collection_error_is_reported_without_claiming_resource_absence():
     session = make_session()
-    session.clients["ec2"] = FakeClient(error=RuntimeError("simulated access denied"))
+    session.clients["ec2"] = FakeClient(
+        pages=make_session().clients["ec2"].pages,
+        error=RuntimeError("simulated access denied"),
+        error_operation="describe_instances",
+    )
 
     result = AwsDiscoveryCollector(
         AwsScope(ACCOUNT, ("us-east-1",)),
