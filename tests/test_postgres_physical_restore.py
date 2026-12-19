@@ -39,7 +39,8 @@ set -euo pipefail
 if [[ "$1 $2" == "s3api head-object" ]]; then
   printf '%s\\n' "$MOCK_SHA256"
 elif [[ "$1 $2" == "s3api get-object" ]]; then
-  cp "$MOCK_ARCHIVE" "\${@: -1}"
+  for destination in "$@"; do :; done
+  cp "$MOCK_ARCHIVE" "$destination"
 else
   exit 90
 fi
