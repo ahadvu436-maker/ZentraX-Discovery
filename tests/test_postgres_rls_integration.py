@@ -309,3 +309,29 @@ def test_browser_sessions_are_tenant_scoped_and_revocable(monkeypatch):
         assert conn.execute(
             "SELECT id FROM user_sessions WHERE id=%s", (session_id,)
         ).fetchall() == []
+
+
+
+def test_postgres_queue_rejects_stale_worker_after_lease_expiry(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from backend.app.jobs.postgres_queue import (
+        PostgresJobQueueError, claim, enqueue, finish, heartbeat,
+    )
+    monkeypatch.setenv("ZENTRAX_DATABASE_URL", RUNTIME_DSN)
+    job_id = enqueue(
+        tenant_id=TENANT_A, job_type="lease_expiry_test", payload={}, max_attempts=2,
+    )
+    job = claim(tenant_id=TENANT_A, worker_id="stale-worker", lease_seconds=30)
+    assert job["id"] == job_id
+    with tenant_connection(TENANT_A) as conn:
+        conn.execute(
+            "UPDATE discovery_jobs SET lease_expires_at=%s WHERE id=%s",
+            (datetime.now(timezone.utc) - timedelta(seconds=1), job_id),
+        )
+    with pytest.raises(PostgresJobQueueError):
+        heartbeat(tenant_id=TENANT_A, job_id=job_id, worker_id="stale-worker")
+    with pytest.raises(PostgresJobQueueError):
+        finish(tenant_id=TENANT_A, job_id=job_id, worker_id="stale-worker", success=True)
+    recovered = claim(tenant_id=TENANT_A, worker_id="replacement-worker", lease_seconds=30)
+    assert recovered["id"] == job_id
+    assert recovered["attempts"] == 2
