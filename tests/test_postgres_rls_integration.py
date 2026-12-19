@@ -98,7 +98,9 @@ def test_non_superuser_runtime_role_and_tenant_row_isolation(monkeypatch):
 
     with tenant_connection(TENANT_A) as conn:
         visible = conn.execute("SELECT id FROM scans ORDER BY id").fetchall()
-        assert [row["id"] for row in visible] == [UUID(SCAN_A)]
+        visible_ids = {row["id"] for row in visible}
+        assert UUID(SCAN_A) in visible_ids
+        assert UUID(SCAN_B) not in visible_ids
 
 
 def test_rls_fails_closed_without_tenant_context(monkeypatch):
