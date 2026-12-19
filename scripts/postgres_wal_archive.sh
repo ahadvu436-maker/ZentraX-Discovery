@@ -45,6 +45,7 @@ aws s3api put-object \
   --body "$tmp_dir/$wal_name.age" \
   --server-side-encryption aws:kms \
   --ssekms-key-id "$ZENTRAX_WAL_KMS_KEY_ARN" \
+  --if-none-match '*' \
   --metadata "sha256=$digest" >/dev/null
 # Read-after-write verification catches incomplete/misconfigured uploads.
 uploaded="$(aws s3api head-object --bucket "$ZENTRAX_WAL_S3_BUCKET" --key "$object_key" --query Metadata.sha256 --output text)"
