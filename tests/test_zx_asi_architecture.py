@@ -15,7 +15,7 @@ from safety.audit.events import AuditLog
 class ArchitectureTests(unittest.TestCase):
  def test_agent_workflow(self):
   r=AgentRegistry(); r.register(InfrastructureAgent()); r.register(ExposureAgent())
-  result=AnalysisWorkflow(r).run("tenant-a", {"infrastructure":{"assets":[1]}, "exposure":{"observations":[]}})
+  result=AnalysisWorkflow(r).run("tenant-a", {"infrastructure":{"assets":[{"id":"asset-1","name":"fixture","provider":"demo","region":"test","criticality":"low"}]}, "exposure":{"observations":[]}})
   self.assertEqual(len(result.results),2)
  def test_memory_is_tenant_scoped(self):
   s=InMemoryStore(); s.put("a","k","secret"); self.assertIsNone(s.get("b","k"))
