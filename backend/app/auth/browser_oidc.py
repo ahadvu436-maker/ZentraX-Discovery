@@ -271,6 +271,16 @@ def session_logout(request: Request):
                 )
         except (jwt.PyJWTError, KeyError, TypeError, PostgresConfigurationError):
             pass
+        except psycopg.Error:
+            # Remove the local browser cookie, but do not claim server-side
+            # revocation succeeded while the session store is unavailable.
+            response = JSONResponse(
+                {"status": "logout_incomplete", "detail": "Session revocation could not be confirmed."},
+                status_code=503,
+            )
+            response.delete_cookie(SESSION_COOKIE, path="/")
+            response.delete_cookie(STATE_COOKIE, path="/auth/oidc")
+            return response
     response = JSONResponse({"status": "logged_out"})
     response.delete_cookie(SESSION_COOKIE, path="/")
     response.delete_cookie(STATE_COOKIE, path="/auth/oidc")
