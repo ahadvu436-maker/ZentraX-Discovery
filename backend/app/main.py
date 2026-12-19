@@ -390,3 +390,102 @@ def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permis
     with connect() as db:
         rows = db.execute("SELECT action, resource_id, created_at, details_json FROM audit_events WHERE tenant_id=? ORDER BY created_at DESC LIMIT 100", (tenant_id,)).fetchall()
     return [{"action": r["action"], "resource_id": r["resource_id"], "created_at": r["created_at"], "details": json.loads(r["details_json"])} for r in rows]
+
+
+class CloudScanRequest(BaseModel):
+    """Explicit provider scope; cloud credentials are never accepted over HTTP."""
+    authorization_reference: str = Field(min_length=3, max_length=200)
+    provider: str = Field(pattern="^(aws|azure|gcp)$")
+    account_id: str | None = Field(default=None, min_length=12, max_length=12)
+    regions: list[str] = Field(default_factory=list, max_length=20)
+    subscription_ids: list[str] = Field(default_factory=list, max_length=100)
+    project_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+@app.post("/api/v1/cloud-scans")
+def create_authorized_cloud_scan(
+    payload: CloudScanRequest,
+    tenant_id: str = Depends(tenant),
+    _: None = Depends(require_permission(Permission.SCAN_CREATE)),
+) -> dict:
+    """Run and persist a read-only cloud scan only in PostgreSQL-backed mode."""
+    if not use_postgres():
+        raise HTTPException(
+            status_code=503,
+            detail="Authorized cloud scans require PostgreSQL mode; demo mode never contacts customer infrastructure.",
+        )
+
+    reference = payload.authorization_reference
+    if not reference.strip() or reference != reference.strip():
+        raise HTTPException(status_code=422, detail="Invalid authorization_reference")
+
+    if payload.provider == "aws":
+        if (not payload.account_id or not payload.account_id.isdigit()
+                or len(payload.account_id) != 12 or not payload.regions
+                or payload.subscription_ids or payload.project_ids):
+            raise HTTPException(status_code=422, detail="AWS requires a 12-digit account_id and 1-20 regions only.")
+        scope = [payload.account_id, *payload.regions]
+        orchestrator_args = {"account_id": payload.account_id, "regions": tuple(payload.regions)}
+    elif payload.provider == "azure":
+        if (payload.account_id or payload.regions or not payload.subscription_ids
+                or payload.project_ids):
+            raise HTTPException(status_code=422, detail="Azure requires subscription_ids only.")
+        scope = list(payload.subscription_ids)
+        orchestrator_args = {"subscription_ids": tuple(payload.subscription_ids)}
+    else:
+        if (payload.account_id or payload.regions or payload.subscription_ids
+                or not payload.project_ids):
+            raise HTTPException(status_code=422, detail="GCP requires project_ids only.")
+        scope = list(payload.project_ids)
+        orchestrator_args = {"project_ids": tuple(payload.project_ids)}
+
+    if len(set(scope)) != len(scope) or any(
+        not isinstance(item, str) or not item or item != item.strip()
+        for item in scope
+    ):
+        raise HTTPException(status_code=422, detail="Scope identifiers must be unique exact values.")
+
+    from backend.app.auth.authorization import AuthorizationDenied
+    from backend.app.mvp_orchestrator import run_unified_discovery
+
+    started_at = now()
+    scan_id = str(uuid.uuid4())
+    try:
+        result = run_unified_discovery(
+            provider=payload.provider,
+            tenant_id=tenant_id,
+            authorization_reference=reference,
+            **orchestrator_args,
+        )
+        postgres_store.create_cloud_scan(
+            tenant_id=tenant_id,
+            scan_id=scan_id,
+            authorization_reference=reference,
+            provider=payload.provider,
+            scope=scope,
+            result=result,
+            created_at=started_at,
+        )
+    except AuthorizationDenied as exc:
+        raise HTTPException(status_code=403, detail="Registered authorization does not permit this scan.") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Cloud identity does not match the approved scope.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="Cloud scan persistence failed.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Cloud provider connector is unavailable or misconfigured.") from exc
+
+    return {
+        "scan_id": scan_id,
+        "status": result["status"],
+        "provider": payload.provider,
+        "read_only": True,
+        "assets_discovered": result["asset_count"],
+        "dependencies_mapped": len(result["dependencies"].get("edges", [])),
+        "findings": result["risk_analysis"].get("finding_count", 0),
+        "collection_errors": result["collection_errors"],
+        "limitations": result["provider_limitations"] + result["dependencies"].get("limitations", []),
+        "notice": "This is a live provider inventory based only on the approved scope and credentials available to the server runtime; no resources were modified.",
+    }
