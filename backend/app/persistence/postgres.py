@@ -89,11 +89,27 @@ def run_migrations() -> None:
 
 
 def assert_runtime_role_is_not_superuser(conn: Connection) -> None:
-    """Fail closed if the connected role is a PostgreSQL superuser."""
+    """Require a non-superuser, non-BYPASSRLS role that owns no protected tables."""
     row = conn.execute(
-        "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"
+        """
+        SELECT r.rolsuper, r.rolbypassrls,
+               EXISTS (
+                   SELECT 1 FROM pg_class c
+                   JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE n.nspname = current_schema()
+                     AND c.relname IN
+                       ('cloud_connections','scans','assets','dependencies','findings','audit_events')
+                     AND c.relowner = r.oid
+               ) AS owns_protected_tables
+        FROM pg_roles r WHERE r.rolname = current_user
+        """
     ).fetchone()
-    if row is None or row["rolsuper"]:
+    if (
+        row is None
+        or row["rolsuper"]
+        or row["rolbypassrls"]
+        or row["owns_protected_tables"]
+    ):
         raise PostgresConfigurationError(
-            "PostgreSQL runtime role must exist and must not be a superuser"
+            "PostgreSQL runtime role must not be superuser, BYPASSRLS, or own protected tables"
         )
