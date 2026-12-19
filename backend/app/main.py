@@ -69,6 +69,17 @@ def tenant(x_api_key: str | None = Header(default=None)) -> str:
     except TenantAuthenticationError:
         raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
 
+def require_scan_access(scan_id: str, tenant_id: str) -> None:
+    """Fail closed when a scan is absent or belongs to another tenant."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT 1 FROM scans WHERE id=? AND tenant_id=?",
+            (scan_id, tenant_id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
+
+
 def audit(tenant_id: str, action: str, resource_id: str | None = None, details: dict[str, Any] | None = None) -> None:
     with connect() as db:
         db.execute(
@@ -135,18 +146,21 @@ def get_scan(scan_id: str, tenant_id: str = Depends(tenant)) -> dict:
 
 @app.get("/api/v1/scans/{scan_id}/assets")
 def get_assets(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+    require_scan_access(scan_id, tenant_id)
     with connect() as db:
         rows = db.execute("SELECT * FROM assets WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
     return [{"id": r["id"], "name": r["name"], "type": r["asset_type"], "provider": r["provider"], "region": r["region"], "criticality": r["criticality"], "metadata": json.loads(r["metadata_json"])} for r in rows]
 
 @app.get("/api/v1/scans/{scan_id}/dependencies")
 def get_dependencies(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+    require_scan_access(scan_id, tenant_id)
     with connect() as db:
         rows = db.execute("SELECT source_asset_id, target_asset_id, relationship FROM dependencies WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
     return [dict(r) for r in rows]
 
 @app.get("/api/v1/scans/{scan_id}/findings")
 def get_findings(scan_id: str, tenant_id: str = Depends(tenant)) -> list[dict]:
+    require_scan_access(scan_id, tenant_id)
     with connect() as db:
         rows = db.execute("SELECT * FROM findings WHERE scan_id=? AND tenant_id=?", (scan_id, tenant_id)).fetchall()
     return [{"id": r["id"], "severity": r["severity"], "title": r["title"], "description": r["description"], "evidence": json.loads(r["evidence_json"]), "recommendation": r["recommendation"]} for r in rows]
