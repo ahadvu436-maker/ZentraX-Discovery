@@ -76,8 +76,15 @@ def test_scope_requires_valid_account_and_regions():
         AwsScope(account_id="123", regions=("us-east-1",)).validate()
     with pytest.raises(ValueError):
         AwsScope(account_id=ACCOUNT, regions=()).validate()
-    with pytest.raises(ValueError):
-        AwsScope(account_id=ACCOUNT, regions=tuple(f"region-{i}" for i in range(21)))
+    twenty_regions = tuple(f"region-{i}" for i in range(20))
+    twenty_one_regions = tuple(f"region-{i}" for i in range(21))
+    assert len(twenty_regions) == 20
+    assert len(twenty_one_regions) == 21
+
+    # The configured upper boundary is inclusive: 20 accepted, 21 rejected.
+    AwsScope(account_id=ACCOUNT, regions=twenty_regions).validate()
+    with pytest.raises(ValueError, match="between 1 and 20"):
+        AwsScope(account_id=ACCOUNT, regions=twenty_one_regions).validate()
 
 
 def test_collector_rejects_wrong_aws_account_before_collection():
