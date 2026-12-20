@@ -233,6 +233,10 @@ def test_real_postgres_tenant_memberships_are_row_level_isolated():
     tenant_b = "22222222-2222-4222-8222-222222222222"
     user_a, user_b = str(uuid4()), str(uuid4())
 
+    from database.postgres_memberships import PostgresTenantMembershipRepository
+
+    membership_repo = PostgresTenantMembershipRepository(dsn=DSN)
+
     # Seed identity and membership records with the migration/admin connection.
     with psycopg.connect(ADMIN_DSN or DSN) as connection:
         connection.execute(
@@ -271,3 +275,16 @@ def test_real_postgres_tenant_memberships_are_row_level_isolated():
                 "UPDATE tenant_memberships SET role='owner' WHERE tenant_id=%s",
                 (tenant_b,),
             )
+
+    # Repository lookups must apply tenant context and never disclose another
+    # tenant's role or membership identifiers.
+    assert membership_repo.get_role(tenant_id=tenant_a, user_id=user_a) == "analyst"
+    assert membership_repo.get_role(tenant_id=tenant_a, user_id=user_b) is None
+    assert membership_repo.get_role(tenant_id=tenant_b, user_id=user_b) == "viewer"
+    assert membership_repo.get_role(tenant_id=tenant_b, user_id=user_a) is None
+    assert membership_repo.list_members(tenant_id=tenant_a) == [
+        {"user_id": user_a, "role": "analyst"}
+    ]
+    assert membership_repo.list_members(tenant_id=tenant_b) == [
+        {"user_id": user_b, "role": "viewer"}
+    ]
