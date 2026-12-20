@@ -118,6 +118,7 @@ def validate_oidc_authorization_callback(
     callback_url: str,
     *,
     expected_state: str,
+    expected_redirect_uri: str,
     expected_issuer: str | None = None,
 ) -> str:
     """Validate state and return one authorization code; does not exchange it.
@@ -129,6 +130,9 @@ def validate_oidc_authorization_callback(
     """
     if not isinstance(callback_url, str) or len(callback_url) > 8192:
         raise OIDCFlowError("OIDC callback URL is invalid")
+    validate_oidc_callback_redirect(
+        callback_url, expected_redirect_uri=expected_redirect_uri
+    )
     if not isinstance(expected_state, str) or not expected_state:
         raise OIDCFlowError("Expected OIDC state is missing")
     try:
