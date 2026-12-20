@@ -7,6 +7,8 @@ import io
 import os
 import sqlite3
 import uuid
+import re
+from contextvars import ContextVar
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +27,28 @@ from risk_analysis.engine import analyze_risks
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
+_CURRENT_TENANT: ContextVar[str | None] = ContextVar("zentrax_current_tenant", default=None)
+_POSTGRES_TABLES = {
+    "scans": "demo_scans", "assets": "demo_assets",
+    "dependencies": "demo_dependencies", "findings": "demo_findings",
+    "audit_events": "demo_audit_events",
+}
+
+
+class PostgresCompatConnection:
+    """Translate the small SQLite-style query surface used by the demo API."""
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+
+    def execute(self, statement: str, parameters: tuple = ()):
+        for old, new in _POSTGRES_TABLES.items():
+            statement = re.sub(rf"\b{old}\b", new, statement)
+        return self._connection.execute(statement.replace("?", "%s"), parameters)
+
+
+def postgres_enabled() -> bool:
+    return bool(os.getenv("ZENTRAX_POSTGRES_DSN"))
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -41,6 +65,15 @@ app = FastAPI(
     description="Read-only infrastructure inventory and resilience gap assessment. Demo data only; customer connectors require explicit authorization.",
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def isolate_request_tenant_context(request: Request, call_next):
+    token = _CURRENT_TENANT.set(None)
+    try:
+        return await call_next(request)
+    finally:
+        _CURRENT_TENANT.reset(token)
+
 
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
@@ -74,7 +107,23 @@ def now() -> str:
 
 @contextmanager
 def connect():
-    """Yield a SQLite connection and always close it after the transaction."""
+    """Yield a tenant-scoped PostgreSQL or local SQLite transaction."""
+    dsn = os.getenv("ZENTRAX_POSTGRES_DSN")
+    if dsn:
+        try:
+            tenant_id = str(uuid.UUID(_CURRENT_TENANT.get() or ""))
+        except ValueError as exc:
+            raise RuntimeError("A UUID tenant context is required for PostgreSQL persistence.") from exc
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError("Install requirements-cloud.txt for PostgreSQL runtime support.") from exc
+        with psycopg.connect(dsn, row_factory=dict_row) as raw:
+            raw.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+            yield PostgresCompatConnection(raw)
+        return
+
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
@@ -84,7 +133,25 @@ def connect():
     finally:
         db.close()
 
+
 def init_db() -> None:
+    dsn = os.getenv("ZENTRAX_POSTGRES_DSN")
+    if dsn:
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise RuntimeError("PostgreSQL is configured but psycopg is not installed.") from exc
+        with psycopg.connect(dsn) as db:
+            for table in ("demo_scans", "demo_assets", "demo_dependencies", "demo_findings", "demo_audit_events"):
+                row = db.execute(
+                    "SELECT c.relrowsecurity AND c.relforcerowsecurity "
+                    "FROM pg_class c WHERE c.oid = to_regclass(%s)",
+                    (f"public.{table}",),
+                ).fetchone()
+                if row is None or row[0] is not True:
+                    raise RuntimeError(f"Required PostgreSQL table {table} is missing or RLS is not enforced; apply migrations.")
+        return
+
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS scans (
@@ -111,11 +178,18 @@ def init_db() -> None:
         );
         """)
 
-def tenant(x_api_key: str | None = Header(default=None)) -> str:
+async def tenant(x_api_key: str | None = Header(default=None)) -> str:
     try:
-        return resolve_tenant(x_api_key)
+        tenant_id = resolve_tenant(x_api_key)
     except TenantAuthenticationError:
         raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
+    if postgres_enabled():
+        try:
+            tenant_id = str(uuid.UUID(tenant_id))
+        except ValueError:
+            raise HTTPException(status_code=503, detail="PostgreSQL tenant mappings must use UUID tenant IDs.")
+    _CURRENT_TENANT.set(tenant_id)
+    return tenant_id
 
 def require_scan_access(scan_id: str, tenant_id: str) -> None:
     """Fail closed when a scan is absent or belongs to another tenant."""
