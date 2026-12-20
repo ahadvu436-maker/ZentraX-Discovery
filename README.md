@@ -16,10 +16,10 @@ A read-only, authorization-first infrastructure discovery and resilience assessm
 - Deterministic risk engine: evidence-carrying findings for public exposure, encryption, unhealthy status, dependency blast radius and backup findings.
 - Seven industry assessment overlays (small business, medium business, enterprise, finance, healthcare, government and critical infrastructure); mandatory security controls cannot be weakened by a profile.
 - Tenant-scoped API analysis routes for dependency, backup and risk assessment, plus CSV report export.
-- PostgreSQL baseline migration with tenant-owned tables and row-level security policies; SQLite remains the active demo database.
+- PostgreSQL runtime persistence for the FastAPI demo API when `ZENTRAX_POSTGRES_DSN` is configured; tenant-owned demo tables enforce PostgreSQL RLS with transaction-local tenant context. Local development retains SQLite fallback when PostgreSQL is not configured.
 - Unit tests cover scope validation, account mismatch rejection, inventory normalization, analysis engines, profile guardrails and API tenant boundaries. Run with `pip install -r requirements-cloud.txt && pytest -q`.
 
-**Still not complete:** live AWS/Azure/GCP account validation, on-prem collectors, PostgreSQL runtime integration and migration runner, background scan workers/scheduling, OIDC/SSO and MFA, per-user identity lifecycle/RBAC, managed secrets and key rotation integration, distributed rate limiting, durable tamper-evident audit storage, production dashboard, PDF export, live provider dependency enrichment, independent security review and deployment.
+**Still not complete:** live AWS/Azure/GCP account validation, on-prem collectors, production migration orchestration and deployment, background scan workers/scheduling for the demo API, OIDC/SSO and MFA integration into API sessions, per-user identity lifecycle/RBAC enforcement across all routes, managed secrets and key rotation integration, distributed rate limiting, production dashboard, live provider dependency enrichment, independent security review and production deployment.
 
 ## Planned MVP capabilities
 
@@ -43,7 +43,7 @@ A missing asset or collection error is not proof that a resource does not exist.
 ## Architecture direction
 
 - FastAPI modular backend.
-- PostgreSQL-ready data layer (SQLite is currently used by the local demo).
+- PostgreSQL runtime data layer for the API when configured; SQLite is retained only as a local-development fallback.
 - Read-only collector abstraction and synthetic demo provider.
 - Independent provider connectors with explicit authorization scope.
 - Asset normalization, conservative dependency graph, backup evidence analysis, deterministic risk rules, industry overlays and CSV export are implemented as early modules; live validation and production integration remain outstanding.
@@ -78,7 +78,7 @@ To use the collector in an authorized test environment, configure credentials th
 
 ## Configuration and production readiness
 
-Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, key rotation, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, distributed rate limits, persistent immutable audit retention, monitoring and external security review. Current security helpers are not a production certification.
+Set `ZENTRAX_POSTGRES_DSN` to a restricted PostgreSQL application-role DSN and apply migrations `001` through `007` before startup; PostgreSQL tenant API-key mappings must use UUID tenant IDs. Without the DSN, the API uses its local SQLite development fallback. Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, key rotation, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, distributed rate limits, persistent immutable audit retention, monitoring and external security review. Current security helpers are not a production certification.
 
 ## Project status
 
