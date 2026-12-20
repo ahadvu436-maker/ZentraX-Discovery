@@ -60,10 +60,16 @@ def build_oidc_authorization_request(
     client_id: str,
     redirect_uri: str,
     scopes: tuple[str, ...] | list[str] = ("openid", "profile", "email"),
+    allow_insecure_loopback_redirect: bool = False,
 ) -> OIDCAuthTransaction:
     """Create an authorization URL and fresh state/nonce/S256 PKCE secrets."""
     _https_url(authorization_endpoint, "Authorization endpoint")
-    _https_url(redirect_uri, "Redirect URI", allow_loopback_http=True)
+    if not isinstance(allow_insecure_loopback_redirect, bool):
+        raise OIDCFlowError("Loopback HTTP development flag must be boolean")
+    _https_url(
+        redirect_uri, "Redirect URI",
+        allow_loopback_http=allow_insecure_loopback_redirect,
+    )
     if not isinstance(client_id, str) or not client_id or len(client_id) > 512:
         raise OIDCFlowError("OIDC client ID is invalid")
     if not isinstance(scopes, (tuple, list)) or not scopes or any(
@@ -112,6 +118,7 @@ def validate_oidc_authorization_callback(
     callback_url: str,
     *,
     expected_state: str,
+    expected_redirect_uri: str,
     expected_issuer: str | None = None,
 ) -> str:
     """Validate state and return one authorization code; does not exchange it.
@@ -123,6 +130,9 @@ def validate_oidc_authorization_callback(
     """
     if not isinstance(callback_url, str) or len(callback_url) > 8192:
         raise OIDCFlowError("OIDC callback URL is invalid")
+    validate_oidc_callback_redirect(
+        callback_url, expected_redirect_uri=expected_redirect_uri
+    )
     if not isinstance(expected_state, str) or not expected_state:
         raise OIDCFlowError("Expected OIDC state is missing")
     try:
@@ -153,3 +163,26 @@ def validate_oidc_authorization_callback(
     if not isinstance(code, str) or not code or len(code) > 4096:
         raise OIDCFlowError("OIDC authorization code is missing or invalid")
     return code
+
+
+
+def validate_oidc_callback_redirect(
+    callback_url: str,
+    *,
+    expected_redirect_uri: str,
+) -> None:
+    """Require the callback to arrive at the exact registered HTTPS endpoint.
+
+    Query parameters are intentionally excluded because the authorization
+    response carries code/state there. Scheme, authority and path must match.
+    Call this before parsing callback parameters. Loopback HTTP is not accepted
+    here; it is only a local-development option when building the request.
+    """
+    _https_url(expected_redirect_uri, "Expected redirect URI")
+    _https_url(callback_url, "OIDC callback URL")
+    actual = urlsplit(callback_url)
+    expected = urlsplit(expected_redirect_uri)
+    if (actual.scheme.lower(), actual.netloc.lower(), actual.path) != (
+        expected.scheme.lower(), expected.netloc.lower(), expected.path
+    ):
+        raise OIDCFlowError("OIDC callback redirect URI mismatch")
