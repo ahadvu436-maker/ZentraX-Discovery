@@ -6,6 +6,7 @@ from backend.app.auth.oidc_flow import (
     OIDCFlowError,
     build_oidc_authorization_request,
     validate_oidc_authorization_callback,
+    validate_oidc_callback_redirect,
 )
 
 
@@ -48,6 +49,7 @@ def test_localhost_http_redirect_is_allowed_for_development_only():
     transaction = build_oidc_authorization_request(
         authorization_endpoint="https://idp.example/authorize",
         client_id="client", redirect_uri="http://localhost:8000/callback",
+        allow_insecure_loopback_redirect=True,
     )
     assert transaction.redirect_uri.startswith("http://localhost:")
 
@@ -136,4 +138,42 @@ def test_callback_rejects_malformed_query_and_missing_code():
     with pytest.raises(OIDCFlowError):
         validate_oidc_authorization_callback(
             "https://app.example/callback?state=s", expected_state="s"
+        )
+
+
+@pytest.mark.parametrize("redirect_uri", [
+    "http://localhost:8000/callback",
+    "http://127.0.0.1/callback",
+    "http://[::1]/callback",
+])
+def test_loopback_http_requires_explicit_development_opt_in(redirect_uri):
+    with pytest.raises(OIDCFlowError):
+        build_oidc_authorization_request(
+            authorization_endpoint="https://idp.example/authorize",
+            client_id="client", redirect_uri=redirect_uri,
+        )
+
+
+def test_callback_must_match_registered_redirect_origin_and_path():
+    validate_oidc_callback_redirect(
+        "https://app.example/auth/callback?code=abc&state=xyz",
+        expected_redirect_uri="https://app.example/auth/callback",
+    )
+    for callback in [
+        "https://attacker.example/auth/callback?code=abc&state=xyz",
+        "https://app.example/other?code=abc&state=xyz",
+        "http://app.example/auth/callback?code=abc&state=xyz",
+        "https://user@app.example/auth/callback?code=abc&state=xyz",
+    ]:
+        with pytest.raises(OIDCFlowError):
+            validate_oidc_callback_redirect(
+                callback, expected_redirect_uri="https://app.example/auth/callback"
+            )
+
+
+def test_callback_redirect_rejects_non_https_expected_uri():
+    with pytest.raises(OIDCFlowError):
+        validate_oidc_callback_redirect(
+            "http://localhost:8000/callback?state=s",
+            expected_redirect_uri="http://localhost:8000/callback",
         )
