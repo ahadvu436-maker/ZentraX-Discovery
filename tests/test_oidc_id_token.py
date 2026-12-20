@@ -88,3 +88,25 @@ def test_rejects_malformed_and_oversized_tokens():
         verify("not-a-jwt", {"keys": []})
     with pytest.raises(OIDCValidationError):
         verify("x" * 16385, {"keys": []})
+
+
+def test_rejects_duplicate_json_members_in_signed_token():
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = private.public_key().public_numbers()
+    jwks = {"keys": [{
+        "kty": "RSA", "use": "sig", "alg": "RS256", "kid": "test-key",
+        "n": b64(numbers.n.to_bytes((numbers.n.bit_length() + 7) // 8, "big")),
+        "e": b64(numbers.e.to_bytes((numbers.e.bit_length() + 7) // 8, "big")),
+    }]}
+    header = b64(json.dumps({"alg": "RS256", "kid": "test-key"}).encode())
+    # Duplicate aud members can be interpreted differently by JWT consumers.
+    payload = b64(
+        b'{"iss":"https://issuer.example","aud":"zentrax-client",'
+        b'"aud":"attacker-client","sub":"user-123","iat":1000,'
+        b'"exp":1600,"nonce":"nonce-123"}'
+    )
+    signing_input = f"{header}.{payload}"
+    signature = private.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())
+    token = f"{signing_input}.{b64(signature)}"
+    with pytest.raises(OIDCValidationError, match="Duplicate JSON member"):
+        verify(token, jwks)
