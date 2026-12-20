@@ -99,7 +99,7 @@ def test_rejects_missing_openid_duplicate_scopes_and_reserved_endpoint_params():
 def test_callback_returns_code_only_after_state_validation():
     code = validate_oidc_authorization_callback(
         "https://app.example/callback?code=opaque-code&state=expected-state",
-        expected_state="expected-state",
+        expected_state="expected-state", expected_redirect_uri="https://app.example/callback",
     )
     assert code == "opaque-code"
 
@@ -115,14 +115,14 @@ def test_callback_returns_code_only_after_state_validation():
 def test_callback_rejects_invalid_state_duplicates_errors_and_fragments(callback):
     with pytest.raises(OIDCFlowError):
         validate_oidc_authorization_callback(
-            callback, expected_state="expected-state",
+            callback, expected_state="expected-state", expected_redirect_uri="https://app.example/callback",
         )
 
 
 def test_callback_enforces_issuer_when_configured():
     callback = "https://app.example/callback?code=one&state=s&iss=https%3A%2F%2Fidp.example"
     assert validate_oidc_authorization_callback(
-        callback, expected_state="s", expected_issuer="https://idp.example"
+        callback, expected_state="s", expected_redirect_uri="https://app.example/callback", expected_issuer="https://idp.example"
     ) == "one"
     with pytest.raises(OIDCFlowError, match="issuer mismatch"):
         validate_oidc_authorization_callback(
@@ -133,11 +133,11 @@ def test_callback_enforces_issuer_when_configured():
 def test_callback_rejects_malformed_query_and_missing_code():
     with pytest.raises(OIDCFlowError):
         validate_oidc_authorization_callback(
-            "https://app.example/callback?broken", expected_state="s"
+            "https://app.example/callback?broken", expected_state="s", expected_redirect_uri="https://app.example/callback"
         )
     with pytest.raises(OIDCFlowError):
         validate_oidc_authorization_callback(
-            "https://app.example/callback?state=s", expected_state="s"
+            "https://app.example/callback?state=s", expected_state="s", expected_redirect_uri="https://app.example/callback"
         )
 
 
