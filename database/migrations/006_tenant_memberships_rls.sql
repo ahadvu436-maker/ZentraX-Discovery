@@ -20,6 +20,9 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zentrax_app') THEN
         GRANT SELECT ON TABLE tenant_memberships TO zentrax_app;
+        -- Permit identity matching without exposing email or display-name fields.
+        GRANT SELECT (id, identity_provider, identity_subject)
+            ON TABLE users TO zentrax_app;
     END IF;
 END
 $$;
