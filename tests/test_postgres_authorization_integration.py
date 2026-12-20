@@ -240,10 +240,14 @@ def test_real_postgres_tenant_memberships_are_row_level_isolated():
     # Seed identity and membership records with the migration/admin connection.
     with psycopg.connect(ADMIN_DSN or DSN) as connection:
         connection.execute(
-            "INSERT INTO users (id, email, display_name) VALUES (%s, %s, %s), (%s, %s, %s)",
+            """INSERT INTO users
+            (id, email, display_name, identity_provider, identity_subject)
+            VALUES (%s, %s, %s, %s, %s), (%s, %s, %s, %s, %s)""",
             (
                 user_a, f"{user_a}@membership.test", "Tenant A Analyst",
+                "https://idp.example", "subject-tenant-a",
                 user_b, f"{user_b}@membership.test", "Tenant B Viewer",
+                "https://idp.example", "subject-tenant-b",
             ),
         )
         connection.execute(
@@ -282,6 +286,19 @@ def test_real_postgres_tenant_memberships_are_row_level_isolated():
     assert membership_repo.get_role(tenant_id=tenant_a, user_id=user_b) is None
     assert membership_repo.get_role(tenant_id=tenant_b, user_id=user_b) == "viewer"
     assert membership_repo.get_role(tenant_id=tenant_b, user_id=user_a) is None
+    # Verified OIDC issuer/subject pairs resolve only inside their tenant.
+    assert membership_repo.get_role_for_identity(
+        tenant_id=tenant_a, issuer="https://idp.example", subject="subject-tenant-a"
+    ) == "analyst"
+    assert membership_repo.get_role_for_identity(
+        tenant_id=tenant_a, issuer="https://idp.example", subject="subject-tenant-b"
+    ) is None
+    assert membership_repo.get_role_for_identity(
+        tenant_id=tenant_b, issuer="https://idp.example", subject="subject-tenant-a"
+    ) is None
+    assert membership_repo.get_role_for_identity(
+        tenant_id=tenant_b, issuer="https://other-idp.example", subject="subject-tenant-b"
+    ) is None
     assert membership_repo.list_members(tenant_id=tenant_a) == [
         {"user_id": user_a, "role": "analyst"}
     ]
