@@ -126,7 +126,7 @@ def test_callback_enforces_issuer_when_configured():
     ) == "one"
     with pytest.raises(OIDCFlowError, match="issuer mismatch"):
         validate_oidc_authorization_callback(
-            callback, expected_state="s", expected_issuer="https://other.example"
+            callback, expected_state="s", expected_redirect_uri="https://app.example/callback", expected_issuer="https://other.example"
         )
 
 
