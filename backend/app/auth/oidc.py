@@ -32,8 +32,18 @@ def _b64url_decode(value: str) -> bytes:
 
 
 def _json_object(raw: bytes) -> dict[str, Any]:
+    def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        value: dict[str, Any] = {}
+        for key, item in pairs:
+            if key in value:
+                raise OIDCValidationError("Duplicate JSON member in token")
+            value[key] = item
+        return value
+
     try:
-        value = json.loads(raw)
+        value = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+    except OIDCValidationError:
+        raise
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise OIDCValidationError("Malformed token JSON") from exc
     if not isinstance(value, dict):
