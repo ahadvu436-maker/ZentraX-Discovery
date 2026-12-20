@@ -21,8 +21,20 @@ def _digest(api_key: str) -> str:
 
 
 def _load_mapping(raw_mapping: str) -> dict[str, str]:
+    def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        mapping: dict[str, object] = {}
+        for key, value in pairs:
+            if key in mapping:
+                raise TenantAuthenticationError(
+                    "Tenant authentication configuration contains duplicate keys"
+                )
+            mapping[key] = value
+        return mapping
+
     try:
-        mapping = json.loads(raw_mapping)
+        mapping = json.loads(raw_mapping, object_pairs_hook=reject_duplicate_keys)
+    except TenantAuthenticationError:
+        raise
     except (TypeError, json.JSONDecodeError) as exc:
         raise TenantAuthenticationError("Tenant authentication configuration is invalid") from exc
 
