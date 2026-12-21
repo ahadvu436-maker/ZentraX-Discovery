@@ -1,6 +1,6 @@
 # ZentraX Discovery — Current delivery register
 
-> Source of truth: the current `main` branch. Last reconciled against commit `83c741fa8f50ebcb4e958221f58deb1a8c7f3720` on 2026-12-21. This register separates repository implementation from live customer validation and production acceptance.
+> Source of truth: the current `main` branch. Last reconciled against commit `5972798d1c99335fcdc1c71f0ccdffeb66cda658` on 2026-12-22. This register separates repository implementation from live customer validation and production acceptance.
 
 ## Product scope — five MVP services
 
@@ -56,7 +56,7 @@
 
 ### A. PostgreSQL runtime and tenant isolation
 
-- [x] PostgreSQL migrations 001–012 and runtime repositories are present.
+- [x] PostgreSQL migrations 001–013 and runtime repositories are present, including membership deactivation controls.
 - [x] Tenant row-level security and restricted runtime-role integration tests pass in CI.
 - [x] Durable job claiming, tenant allowlists, lease recovery and scan/job completion are implemented.
 - [x] Database backup/restore, PITR checks and encrypted cross-container disaster-recovery drill pass in CI.
