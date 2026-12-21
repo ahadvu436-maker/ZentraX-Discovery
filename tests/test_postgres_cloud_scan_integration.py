@@ -16,21 +16,22 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
     import psycopg
 
     from backend.app.postgres_scan_repository import PostgresCloudScanRepository
+    from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
 
     tenant_id = "11111111-1111-4111-8111-111111111111"
     repository = PostgresCloudScanRepository(dsn=DSN)
-    scan_id = repository.create_queued_scan(
+    jobs = PostgresCloudJobRepository(dsn=DSN)
+    queued = jobs.enqueue(
         tenant_id=tenant_id,
+        grant_id="ci-persisted-grant",
         authorization_reference="CI-CUSTOMER-AUTH",
         provider="aws",
         scope={"account_id": "123456789012", "regions": ["us-east-1"]},
     )
+    scan_id = queued["scan_id"]
     try:
-        with psycopg.connect(ADMIN_DSN) as admin:
-            admin.execute(
-                "UPDATE scans SET status='running', started_at=now() WHERE id=%s",
-                (scan_id,),
-            )
+        claimed = jobs.claim_next(tenant_id=tenant_id, worker_id="ci-worker")
+        assert claimed is not None and claimed["scan_id"] == scan_id
 
         result = {
             "assets": [
@@ -43,12 +44,21 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
                     "evidence_source": "ci.fixture",
                 },
                 {
+                    "resource_id": "subnet-001",
+                    "asset_type": "network_subnet",
+                    "name": "private-subnet",
+                    "region": "us-east-1",
+                    "observed": {"vpc_id": "vpc-001"},
+                    "evidence_source": "ci.fixture",
+                },
+                {
                     "resource_id": "i-001",
                     "asset_type": "compute_instance",
                     "name": "public-instance",
                     "region": "us-east-1",
                     "observed": {
-                        "references": ["vpc-001"],
+                        "vpc_id": "vpc-001",
+                        "subnet_id": "subnet-001",
                         "publicly_accessible": True,
                     },
                     "evidence_source": "ci.fixture",
@@ -70,22 +80,35 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
             scan_id=scan_id,
             provider="aws",
             scope={"account_id": "123456789012", "regions": ["us-east-1"]},
-            result=result,
+            result=result, job_id=claimed["job_id"], worker_id="ci-worker",
         )
         assert status == "succeeded"
 
         report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
         assert report is not None
         assert report["summary"] == {
-            "asset_count": 3, "dependency_count": 1, "finding_count": 5
+            "asset_count": 4, "dependency_count": 3, "finding_count": 5
         }
         assert report["status"] == "succeeded"
-        assert report["dependencies"][0]["relation"] == "depends_on"
+        assert {edge["relation"] for edge in report["dependencies"]} == {"network"}
         codes = {finding["code"] for finding in report["findings"]}
         assert "PUBLICLY_ACCESSIBLE_ASSET" in codes
         assert "BACKUP_ENCRYPTION_NOT_EVIDENCED" in codes
         assert "UNENCRYPTED_ASSET" in codes
         assert "BACKUP_RECOVERY_POINT_UNHEALTHY" in codes
+
+        assert report["dependency_analysis"]["edges"]
+        assert any(edge["source"] == "i-001" and edge["target"] == "subnet-001"
+                   for edge in report["dependency_analysis"]["edges"])
+        assert report["backup_analysis"]["backup_asset_count"] == 1
+        assert report["backup_analysis"]["restore_test_evidence"] == "not_provided"
+        assert report["risk_analysis"]["finding_count"] >= 4
+        assert report["collection_errors"] == []
+        assert "CI fixture only; not a customer cloud account." in report["limitations"]
+
+        history = repository.list_scans(tenant_id=tenant_id, limit=10)
+        assert any(item["scan_id"] == scan_id and item["provider"] == "aws"
+                   and item["job_status"] == "succeeded" for item in history)
     finally:
         with psycopg.connect(ADMIN_DSN) as admin:
             admin.execute("DELETE FROM scans WHERE id=%s", (scan_id,))

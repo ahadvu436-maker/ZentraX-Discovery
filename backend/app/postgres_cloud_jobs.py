@@ -197,6 +197,12 @@ class PostgresCloudJobRepository:
                     """UPDATE cloud_discovery_jobs SET status='cancelled', locked_at=NULL,
                     worker_id=NULL, last_error='cancelled_by_tenant', completed_at=now(), updated_at=now()
                     WHERE tenant_id=%s AND id=%s AND status IN ('queued','running')
+                      AND EXISTS (
+                          SELECT 1 FROM scans s
+                          WHERE s.tenant_id=cloud_discovery_jobs.tenant_id
+                            AND s.id=cloud_discovery_jobs.scan_id
+                            AND s.status IN ('queued','running')
+                      )
                     RETURNING scan_id""",
                     (tenant_id, str(UUID(job_id))),
                 )

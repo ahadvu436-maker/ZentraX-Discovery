@@ -5,6 +5,46 @@ from typing import Any, Iterable
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
 
+def _public_ingress_evidence(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    permissions = metadata.get("ip_permissions")
+    if not isinstance(permissions, list):
+        return []
+    exposed: list[dict[str, Any]] = []
+    for permission in permissions:
+        if not isinstance(permission, dict):
+            continue
+        cidrs: list[str] = []
+        for item in permission.get("ip_ranges", permission.get("IpRanges", [])) or []:
+            if isinstance(item, dict) and item.get("cidr") in {"0.0.0.0/0", "0.0.0.0/0"}:
+                cidrs.append(str(item["cidr"]))
+            elif isinstance(item, dict) and item.get("CidrIp") == "0.0.0.0/0":
+                cidrs.append("0.0.0.0/0")
+        for item in permission.get("ipv6_ranges", permission.get("Ipv6Ranges", [])) or []:
+            if isinstance(item, dict) and item.get("CidrIpv6") == "::/0":
+                cidrs.append("::/0")
+        # Normalized Azure/GCP adapters may provide source_ranges directly.
+        for cidr in permission.get("source_ranges", []) or []:
+            if cidr in {"0.0.0.0/0", "::/0", "*", "Internet", "Any"}:
+                cidrs.append(str(cidr))
+        if not cidrs:
+            continue
+        protocol = str(permission.get("ip_protocol", permission.get("IpProtocol", permission.get("protocol", "tcp")))).lower()
+        start = permission.get("from_port", permission.get("FromPort", permission.get("port_start")))
+        end = permission.get("to_port", permission.get("ToPort", permission.get("port_end")))
+        try:
+            start_port = int(start) if start is not None else None
+            end_port = int(end) if end is not None else start_port
+        except (TypeError, ValueError):
+            start_port = end_port = None
+        exposed.append({
+            "cidr_ranges": sorted(set(cidrs)),
+            "protocol": protocol,
+            "from_port": start_port,
+            "to_port": end_port,
+        })
+    return exposed
+
+
 def analyze_risks(assets: Iterable[dict[str, Any]], dependency_map: dict[str, Any] | None = None, backup_analysis: dict[str, Any] | None = None) -> dict[str, Any]:
     records = [dict(item) for item in assets]
     findings: list[dict[str, Any]] = []
@@ -16,6 +56,35 @@ def analyze_risks(assets: Iterable[dict[str, Any]], dependency_map: dict[str, An
         public = metadata.get("publicly_accessible") is True or metadata.get("public_access") is True
         if public:
             findings.append({"asset_id": asset_id, "severity": "high", "code": "PUBLICLY_ACCESSIBLE_ASSET", "evidence": {"publicly_accessible": True}, "message": "Collected metadata explicitly marks this asset as publicly accessible."})
+        public_ingress = _public_ingress_evidence(metadata)
+        if public_ingress:
+            admin_ports = {22, 3389, 5985, 5986}
+            admin_exposed = any(
+                item["protocol"] in {"-1", "all", "*", "tcp", "6", "udp", "17"}
+                and (
+                    item["protocol"] in {"-1", "all", "*"}
+                    or (
+                        item["from_port"] is None and item["to_port"] is None
+                    )
+                    or (
+                        item["from_port"] is not None
+                        and item["to_port"] is not None
+                        and any(item["from_port"] <= port <= item["to_port"] for port in admin_ports)
+                    )
+                )
+                for item in public_ingress
+            )
+            findings.append({
+                "asset_id": asset_id,
+                "severity": "critical" if admin_exposed else "high",
+                "code": "PUBLIC_ADMIN_PORT_EXPOSED" if admin_exposed else "PUBLIC_INGRESS_CIDR",
+                "evidence": {"public_ingress_rules": public_ingress},
+                "message": (
+                    "A public ingress rule exposes an administrative port or all protocols."
+                    if admin_exposed else
+                    "A security rule permits ingress from the entire IPv4 or IPv6 internet."
+                ),
+            })
         encrypted = metadata.get("encrypted")
         if encrypted is False:
             findings.append({"asset_id": asset_id, "severity": "high", "code": "UNENCRYPTED_ASSET", "evidence": {"encrypted": False}, "message": "Collected metadata explicitly indicates encryption is disabled."})

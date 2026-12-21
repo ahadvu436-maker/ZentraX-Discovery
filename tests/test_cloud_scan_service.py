@@ -124,7 +124,7 @@ def test_rejects_expired_or_non_read_authorization():
     no_read = CloudAuthorizationGrant(
         **{**approved.__dict__, "allowed_actions": ("inventory.write",)}
     )
-    with pytest.raises(CloudAuthorizationError, match="does not authorize"):
+    with pytest.raises(CloudAuthorizationError, match="read-only inventory only"):
         run_authorized_cloud_discovery(
             tenant_id="tenant-a", grant=no_read, credential_resolver=resolver,
             provider="aws", account_id="123456789012", regions=("us-east-1",),
@@ -172,3 +172,19 @@ def test_rejects_missing_provider_credential_after_authorization():
             tenant_id="tenant-a", grant=approved, credential_resolver=resolver,
             provider="gcp", project_ids=("demo-project",),
         )
+
+
+@pytest.mark.parametrize(
+    "provider,scope",
+    [
+        ("aws", {"account_id": "123456789012", "regions": ("not-a-region",)}),
+        ("azure", {"subscription_ids": ("not-a-uuid",)}),
+        ("gcp", {"project_ids": ("INVALID_PROJECT",)}),
+    ],
+)
+def test_grants_reject_malformed_provider_scope_before_credential_resolution(provider, scope):
+    resolver = FakeResolver(ResolvedCloudCredential(session=FakeAwsSession()))
+    approved = grant(provider, **scope)
+    with pytest.raises(CloudAuthorizationError):
+        approved.validate()
+    assert resolver.calls == []

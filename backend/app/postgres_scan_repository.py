@@ -6,6 +6,8 @@ import os
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
+from backend.app.postgres_audit_chain import append_audit_event
+
 
 class PostgresScanStoreError(RuntimeError):
     """Raised when durable scan persistence is unavailable."""
@@ -97,7 +99,8 @@ class PostgresCloudScanRepository:
 
     def complete_queued_scan(self, *, tenant_id: str, scan_id: str,
                              provider: str, scope: dict[str, Any],
-                             result: dict[str, Any]) -> str:
+                             result: dict[str, Any], job_id: str | None = None,
+                             worker_id: str | None = None) -> str:
         """Persist inventory, explicit dependency edges and evidence-backed findings atomically."""
         from backup_discovery.analyzer import analyze_backup_assets
         from dependency_engine.mapper import build_dependency_map
@@ -113,6 +116,18 @@ class PostgresCloudScanRepository:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                if (job_id is None) != (worker_id is None):
+                    raise ValueError("job_id and worker_id must be supplied together.")
+                if job_id is not None and worker_id is not None:
+                    job_id = str(UUID(job_id))
+                    cursor.execute(
+                        """SELECT status, worker_id FROM cloud_discovery_jobs
+                           WHERE tenant_id=%s AND id=%s AND scan_id=%s FOR UPDATE""",
+                        (tenant_id, job_id, scan_id),
+                    )
+                    job_row = cursor.fetchone()
+                    if job_row is None or job_row[0] != "running" or job_row[1] != worker_id:
+                        raise PostgresScanStoreError("Worker no longer owns this cloud discovery job.")
                 cursor.execute(
                     "SELECT status FROM scans WHERE tenant_id=%s AND id=%s FOR UPDATE",
                     (tenant_id, scan_id),
@@ -150,7 +165,7 @@ class PostgresCloudScanRepository:
                     references = observed.get("references") or []
                     if not isinstance(references, list):
                         references = []
-                    normalized.append({
+                    normalized_asset = {
                         "id": external_id,
                         "resource_id": external_id,
                         "name": str(asset.get("name") or external_id),
@@ -159,7 +174,18 @@ class PostgresCloudScanRepository:
                         "category": str(asset.get("asset_type") or "cloud_resource"),
                         "metadata": observed,
                         "depends_on": references,
-                    })
+                    }
+                    # Promote only known, explicit provider resource identifiers into
+                    # graph inputs. Never infer relationships from names or topology.
+                    for reference_field in (
+                        "dependency_ids", "attached_to", "attached_instance_ids",
+                        "network_id", "subnet_id", "vpc_id", "security_group_ids",
+                        "backup_vault_id", "backup_plan_id", "source_resource_id",
+                        "source_resource_arn", "backup_vault_arn", "backup_plan_arn",
+                    ):
+                        if observed.get(reference_field) is not None:
+                            normalized_asset[reference_field] = observed[reference_field]
+                    normalized.append(normalized_asset)
 
                 dependency_map = build_dependency_map(normalized)
                 for edge in dependency_map["edges"]:
@@ -199,10 +225,45 @@ class PostgresCloudScanRepository:
                     )
                     persisted_findings += 1
 
+                if job_id is not None and worker_id is not None:
+                    cursor.execute(
+                        """UPDATE cloud_discovery_jobs
+                           SET status=%s, updated_at=now(), completed_at=now(),
+                               locked_at=NULL, worker_id=NULL, last_error=NULL
+                           WHERE tenant_id=%s AND id=%s AND scan_id=%s
+                             AND status='running' AND worker_id=%s""",
+                        (status, tenant_id, job_id, scan_id, worker_id),
+                    )
+                    if cursor.rowcount != 1:
+                        raise PostgresScanStoreError("Job state changed before atomic scan completion.")
+                    append_audit_event(
+                        cursor, tenant_id=tenant_id,
+                        action="cloud_discovery.job_" + status,
+                        resource_type="cloud_discovery_job", resource_id=job_id,
+                        authorization_reference=None,
+                        event_data={"scan_id": scan_id, "worker_id": worker_id},
+                    )
                 cursor.execute(
-                    "UPDATE scans SET status=%s, completed_at=now() WHERE tenant_id=%s AND id=%s",
-                    (status, tenant_id, scan_id),
+                    """UPDATE scans
+                       SET status=%s, completed_at=now(),
+                           dependency_analysis=%s::jsonb,
+                           backup_analysis=%s::jsonb,
+                           risk_analysis=%s::jsonb,
+                           collection_errors=%s::jsonb,
+                           limitations=%s::jsonb
+                       WHERE tenant_id=%s AND id=%s AND status='running'""",
+                    (
+                        status,
+                        json.dumps(dependency_map, sort_keys=True, default=str),
+                        json.dumps(backup_analysis, sort_keys=True, default=str),
+                        json.dumps(risk_analysis, sort_keys=True, default=str),
+                        json.dumps(errors, sort_keys=True, default=str),
+                        json.dumps(result.get("limitations") or [], sort_keys=True, default=str),
+                        tenant_id, scan_id,
+                    ),
                 )
+                if cursor.rowcount != 1:
+                    raise PostgresScanStoreError("Scan state changed before atomic completion.")
         return status
 
     def get_scan(self, *, tenant_id: str, scan_id: str) -> dict[str, Any] | None:
@@ -214,7 +275,8 @@ class PostgresCloudScanRepository:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
                 cursor.execute(
                     """SELECT id, status, authorization_reference, scope, created_at,
-                              started_at, completed_at
+                              started_at, completed_at, dependency_analysis,
+                              backup_analysis, risk_analysis, collection_errors, limitations
                        FROM scans WHERE tenant_id=%s AND id=%s""",
                     (tenant_id, scan_id),
                 )
@@ -277,9 +339,60 @@ class PostgresCloudScanRepository:
                         "finding_count": len(finding_rows)},
             "assets": asset_rows, "dependencies": dependency_rows,
             "findings": finding_rows,
-            "limitations": [
+            "dependency_analysis": json_value(row[7]) or {},
+            "backup_analysis": json_value(row[8]) or {},
+            "risk_analysis": json_value(row[9]) or {},
+            "collection_errors": json_value(row[10]) or [],
+            "limitations": json_value(row[11]) or [
                 "Dependency edges are based only on explicit collected resource references.",
                 "Risk findings are deterministic evidence checks, not a certification.",
                 "Backup configuration is not proof of a successful restore or RPO/RTO.",
             ],
         }
+
+    def list_scans(self, *, tenant_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """List only the authenticated tenant's durable cloud scans and job state."""
+        tenant_id = self._tenant_uuid(tenant_id)
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise ValueError("Scan limit must be between 1 and 100.")
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(
+                    """SELECT s.id, s.status, s.scope, s.created_at, s.started_at,
+                              s.completed_at, j.id, j.status, j.provider,
+                              j.attempts, j.max_attempts, j.last_error
+                       FROM scans s
+                       LEFT JOIN cloud_discovery_jobs j
+                         ON j.tenant_id=s.tenant_id AND j.scan_id=s.id
+                       WHERE s.tenant_id=%s
+                       ORDER BY s.created_at DESC LIMIT %s""",
+                    (tenant_id, limit),
+                )
+                rows = cursor.fetchall()
+
+        def json_value(value: Any) -> Any:
+            if isinstance(value, str):
+                try:
+                    return json.loads(value)
+                except (TypeError, json.JSONDecodeError):
+                    return value
+            return value
+
+        return [
+            {
+                "scan_id": str(row[0]),
+                "status": row[1],
+                "scope": json_value(row[2]) or {},
+                "created_at": row[3].isoformat() if row[3] else None,
+                "started_at": row[4].isoformat() if row[4] else None,
+                "completed_at": row[5].isoformat() if row[5] else None,
+                "job_id": str(row[6]) if row[6] else None,
+                "job_status": row[7],
+                "provider": row[8],
+                "attempts": row[9],
+                "max_attempts": row[10],
+                "last_error": row[11],
+            }
+            for row in rows
+        ]

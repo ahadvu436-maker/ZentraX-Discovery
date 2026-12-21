@@ -14,6 +14,7 @@ from backend.app.cloud_authorization import (
     CloudAuthorizationError,
     CloudAuthorizationGrant,
 )
+from backend.app.postgres_audit_chain import append_audit_event
 
 
 class PostgresAuthorizationStoreError(RuntimeError):
@@ -92,7 +93,7 @@ class PostgresCloudAuthorizationRepository:
             allowed_actions=tuple(row[12] or ()),
         )
 
-    def save(self, grant: CloudAuthorizationGrant) -> None:
+    def save(self, grant: CloudAuthorizationGrant, *, actor_user_id: str | None = None) -> None:
         """Persist a validated grant. Existing IDs are never silently overwritten."""
         grant.validate()
         tenant_id = self._normalize_tenant_id(grant.tenant_id)
@@ -117,6 +118,25 @@ class PostgresCloudAuthorizationRepository:
                         list(grant.project_ids), list(grant.allowed_actions),
                     ),
                 )
+                append_audit_event(
+                    cursor, tenant_id=tenant_id, actor_user_id=actor_user_id,
+                    action="cloud_authorization.grant_created",
+                    resource_type="cloud_authorization_grant",
+                    resource_id=grant.grant_id,
+                    authorization_reference=grant.authorization_reference,
+                    event_data={
+                        "provider": grant.provider,
+                        "approved_by": grant.approved_by,
+                        "approved_at": grant.approved_at.isoformat(),
+                        "expires_at": grant.expires_at.isoformat(),
+                        "scope": {
+                            "account_id": grant.account_id,
+                            "regions": list(grant.regions),
+                            "subscription_ids": list(grant.subscription_ids),
+                            "project_ids": list(grant.project_ids),
+                        },
+                    },
+                )
 
     def get(self, *, tenant_id: str, grant_id: str) -> CloudAuthorizationGrant | None:
         """Return an active, unexpired grant visible to the authenticated tenant."""
@@ -139,7 +159,27 @@ class PostgresCloudAuthorizationRepository:
         grant.validate()
         return grant
 
-    def revoke(self, *, tenant_id: str, grant_id: str) -> bool:
+    def list(self, *, tenant_id: str, limit: int = 100) -> list[CloudAuthorizationGrant]:
+        """List unrevoked, unexpired grants for one tenant."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 200:
+            raise ValueError("Grant limit must be between 1 and 200.")
+        tenant_id = self._normalize_tenant_id(tenant_id)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                self._set_tenant(cursor, tenant_id)
+                cursor.execute(
+                    f"SELECT {_COLUMNS} FROM cloud_authorization_grants "
+                    "WHERE tenant_id=%s AND revoked_at IS NULL AND expires_at > now() "
+                    "ORDER BY created_at DESC LIMIT %s",
+                    (tenant_id, limit),
+                )
+                rows = cursor.fetchall()
+        grants = [self._to_grant(row) for row in rows]
+        for grant in grants:
+            grant.validate()
+        return grants
+
+    def revoke(self, *, tenant_id: str, grant_id: str, actor_user_id: str | None = None) -> bool:
         """Revoke only a grant owned by this tenant; repeated revocation is harmless."""
         if not isinstance(grant_id, str) or not grant_id.strip():
             raise CloudAuthorizationError("A grant identifier is required.")
@@ -152,8 +192,18 @@ class PostgresCloudAuthorizationRepository:
                     UPDATE cloud_authorization_grants
                     SET revoked_at = now()
                     WHERE tenant_id = %s AND grant_id = %s AND revoked_at IS NULL
-                    RETURNING grant_id
+                    RETURNING grant_id, authorization_reference
                     """,
                     (tenant_id, grant_id),
                 )
-                return cursor.fetchone() is not None
+                row = cursor.fetchone()
+                if row is not None:
+                    append_audit_event(
+                        cursor, tenant_id=tenant_id, actor_user_id=actor_user_id,
+                        action="cloud_authorization.grant_revoked",
+                        resource_type="cloud_authorization_grant",
+                        resource_id=grant_id,
+                        authorization_reference=row[1],
+                        event_data={},
+                    )
+                return row is not None

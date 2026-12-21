@@ -78,6 +78,7 @@ class AzureDiscoveryCollector:
                         "sku": row.get("sku"),
                         "provisioning_state": props.get("provisioningState"),
                         "references": _references(props),
+                        "ip_permissions": _normalized_security_rules(props),
                     }
                     assets.append({
                         "provider": "azure",
@@ -106,6 +107,50 @@ class AzureDiscoveryCollector:
                 "Collection errors or missing records do not prove resource absence.",
             ],
         }
+
+
+
+def _port_range(value: Any) -> tuple[int | None, int | None]:
+    if value in (None, "", "*"):
+        return None, None
+    text = str(value).strip()
+    try:
+        if "-" in text:
+            start, end = text.split("-", 1)
+            return int(start), int(end)
+        port = int(text)
+        return port, port
+    except (TypeError, ValueError):
+        return None, None
+
+
+def _normalized_security_rules(properties: dict[str, Any]) -> list[dict[str, Any]]:
+    rules = properties.get("securityRules")
+    if not isinstance(rules, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if str(rule.get("direction", "")).lower() != "inbound":
+            continue
+        if str(rule.get("access", "")).lower() != "allow":
+            continue
+        sources = rule.get("sourceAddressPrefixes")
+        if not isinstance(sources, list):
+            sources = [rule.get("sourceAddressPrefix")]
+        ports = rule.get("destinationPortRanges")
+        if not isinstance(ports, list):
+            ports = [rule.get("destinationPortRange")]
+        for port in ports:
+            start, end = _port_range(port)
+            normalized.append({
+                "source_ranges": [str(source) for source in sources if source],
+                "protocol": str(rule.get("protocol") or "*").lower(),
+                "from_port": start,
+                "to_port": end,
+            })
+    return normalized
 
 
 def _asset_type(resource_type: str) -> str:

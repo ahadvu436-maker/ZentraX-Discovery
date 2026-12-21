@@ -62,6 +62,11 @@ class GcpDiscoveryCollector:
                     asset_type = str(getattr(item, "asset_type", "unknown"))
                     name = str(getattr(item, "name", ""))
                     additional = getattr(item, "additional_attributes", {})
+                    if not isinstance(additional, dict) and MessageToDict is not None:
+                        try:
+                            additional = MessageToDict(additional, preserving_proto_field_name=True)
+                        except Exception:
+                            additional = {}
                     if not isinstance(additional, dict):
                         additional = {}
                     assets.append({
@@ -75,6 +80,8 @@ class GcpDiscoveryCollector:
                             "asset_type": asset_type,
                             "state": str(getattr(item, "state", "")),
                             "additional_attributes": additional,
+                            "references": _extract_references(additional),
+                            "ip_permissions": _normalized_firewall_rules(additional),
                         },
                         "evidence_source": "cloudasset.search_all_resources",
                     })
@@ -96,6 +103,94 @@ class GcpDiscoveryCollector:
                 "Collection errors or missing records do not prove resource absence.",
             ],
         }
+
+
+
+
+_REFERENCE_KEYS = {
+    "network", "subnetwork", "sourceinstance", "targetinstance",
+    "attacheddisk", "disk", "networkurl", "subnetworkurl",
+    "backupvault", "backupplan", "sourceresource",
+}
+
+
+def _canonical_reference(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    prefix = "https://www.googleapis.com/compute/v1/"
+    if value.startswith(prefix):
+        return "//compute.googleapis.com/" + value[len(prefix):]
+    if value.startswith("//") and ".googleapis.com/" in value:
+        return value
+    return None
+
+
+def _extract_references(attributes: Any) -> list[str]:
+    """Extract only explicit provider resource links from known reference fields."""
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                normalized_key = "".join(char for char in str(key).lower() if char.isalnum())
+                if normalized_key in _REFERENCE_KEYS:
+                    if isinstance(child, list):
+                        for item in child:
+                            reference = _canonical_reference(item)
+                            if reference:
+                                found.add(reference)
+                    else:
+                        reference = _canonical_reference(child)
+                        if reference:
+                            found.add(reference)
+                if isinstance(child, (dict, list)):
+                    walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(attributes)
+    return sorted(found)
+
+
+
+def _port_range(value: Any) -> tuple[int | None, int | None]:
+    if value in (None, "", "*"):
+        return None, None
+    text = str(value).strip()
+    try:
+        if "-" in text:
+            start, end = text.split("-", 1)
+            return int(start), int(end)
+        port = int(text)
+        return port, port
+    except (TypeError, ValueError):
+        return None, None
+
+
+def _normalized_firewall_rules(attributes: dict[str, Any]) -> list[dict[str, Any]]:
+    if str(attributes.get("direction", "INGRESS")).upper() != "INGRESS":
+        return []
+    source_ranges = attributes.get("sourceRanges") or attributes.get("source_ranges") or []
+    allowed = attributes.get("allowed") or []
+    if not isinstance(source_ranges, list) or not isinstance(allowed, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for rule in allowed:
+        if not isinstance(rule, dict):
+            continue
+        ports = rule.get("ports")
+        if not isinstance(ports, list) or not ports:
+            ports = [None]
+        for port in ports:
+            start, end = _port_range(port)
+            normalized.append({
+                "source_ranges": [str(value) for value in source_ranges if value],
+                "protocol": str(rule.get("IPProtocol") or rule.get("ip_protocol") or "all").lower(),
+                "from_port": start,
+                "to_port": end,
+            })
+    return normalized
 
 
 def _asset_type(value: str) -> str:

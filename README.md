@@ -78,7 +78,38 @@ To use the collector in an authorized test environment, configure credentials th
 
 ## Configuration and production readiness
 
-Set `ZENTRAX_POSTGRES_DSN` to a restricted PostgreSQL application-role DSN and apply migrations `001` through `007` before startup; PostgreSQL tenant API-key mappings must use UUID tenant IDs. Without the DSN, the API uses its local SQLite development fallback. Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, key rotation, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, distributed rate limits, persistent immutable audit retention, monitoring and external security review. Current security helpers are not a production certification.
+Set `ZENTRAX_POSTGRES_DSN` to a restricted PostgreSQL application-role DSN and apply migrations `001` through `012` before startup; PostgreSQL tenant API-key mappings must use UUID tenant IDs. Without the DSN, the API uses its local SQLite development fallback. Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, key rotation, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, distributed rate limits, persistent immutable audit retention, monitoring and external security review. Current security helpers are not a production certification.
+
+## Persisted cloud scan API
+
+The PostgreSQL-backed cloud workflow is separate from the synthetic demo endpoints.
+Use a tenant-approved grant and server-side credential binding to enqueue a scan:
+
+- `POST /api/v1/cloud-discovery/grants` — create a customer-approval-backed, read-only grant (owner / `security:configure` only).
+- `GET /api/v1/cloud-discovery/grants` — list active tenant grants.
+- `DELETE /api/v1/cloud-discovery/grants/{grant_id}` — revoke a tenant grant; creation and revocation append to the audit hash chain.
+- `POST /api/v1/cloud-discovery` — enqueue AWS, Azure or GCP read-only discovery.
+- `GET /api/v1/cloud-discovery/scans` — tenant-scoped scan history and job status.
+- `GET /api/v1/cloud-discovery/scans/{scan_id}` — persisted assets, dependencies, findings and evidence.
+- `GET /api/v1/cloud-discovery/scans/{scan_id}/analysis/dependencies` — persisted dependency graph and unresolved references.
+- `GET /api/v1/cloud-discovery/scans/{scan_id}/analysis/backup` — persisted backup posture evidence.
+- `GET /api/v1/cloud-discovery/scans/{scan_id}/analysis/risks` — persisted risk assessment.
+- `GET /api/v1/cloud-discovery/scans/{scan_id}/report.csv` and `report.pdf` — exports from the same persisted cloud scan.
+
+Migration 011 adds persisted dependency, backup, risk, provider-error and limitation JSON to the existing RLS-protected `scans` rows. The dashboard uses this PostgreSQL-backed workflow; the legacy `/api/v1/scans` routes remain synthetic demo endpoints and must not be presented as live provider discovery.
+
+The enterprise Compose stack exposes API and worker services on the private Compose network only. Attach an authenticated TLS reverse proxy or private load balancer using the `api:8000` service name; do not depend on a fixed customer or operator local IP.
+
+Before a grant can run, configure a tenant/provider/credential-reference binding in
+`ZENTRAX_CLOUD_IDENTITY_BINDINGS`. The referenced AWS external ID, Azure client
+secret, or GCP service-account JSON is retrieved server-side from AWS Secrets
+Manager; only opaque references are stored in PostgreSQL. AWS uses STS
+AssumeRole with an external ID. Azure uses a service principal. GCP uses a
+service account with read-only Cloud Asset Inventory scope. The worker calls
+provider control-plane APIs outbound; customer local IP addresses are not used
+as credentials or as a scan target. Private-endpoint or enterprise egress
+allowlisting requirements must be agreed with the customer and configured
+separately.
 
 ## Project status
 

@@ -18,7 +18,7 @@ until a reviewed multi-tenant scheduler is implemented.
 
 Apply all migrations in order using the migration role, including
 `database/migrations/008_runtime_operations.sql` and
-`database/migrations/009_cloud_scan_analysis.sql`.
+`database/migrations/009_cloud_scan_analysis.sql`, `010_oidc_sessions.sql`, `011_persisted_service_assessments.sql` and `012_oidc_browser_binding.sql`.
 
 ## Run API and worker
 
@@ -27,11 +27,15 @@ docker compose -f docker-compose.enterprise.yml build
 docker compose -f docker-compose.enterprise.yml up -d
 ```
 
-The API is bound to loopback by default; place it behind a TLS-terminating
-reverse proxy or private load balancer. Do not expose `/metrics` publicly.
-The worker uses the same image with a separate process command. Configure
+The API is exposed only on the private Docker Compose service network;
+the compose file does not bind it to a host or local IP address. Attach a
+TLS-terminating reverse proxy or private load balancer to this network and
+route traffic to the `api:8000` service name. Do not publish `/metrics`
+publicly. The worker metrics endpoint is exposed only to services on the
+compose network and is scraped by Prometheus using the `worker:8001` service
+name. The worker uses the same image with a separate process command. Configure
 multiple worker replicas only after sizing PostgreSQL connection limits and
-validating tenant-specific scheduling.
+validating tenant-specific scheduling. Set `ZENTRAX_WORKER_TENANT_IDS` to an explicit comma-separated allowlist of tenant UUIDs (or the legacy single `ZENTRAX_WORKER_TENANT_ID`). The worker claims jobs one tenant at a time, sets transaction-local PostgreSQL RLS context for that tenant, and never enumerates tenants through a privileged cross-tenant query. Multiple worker replicas may share the allowlist; PostgreSQL row locks and `SKIP LOCKED` prevent duplicate claims.
 
 ## Monitoring and alerts
 

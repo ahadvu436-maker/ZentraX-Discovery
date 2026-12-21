@@ -67,3 +67,70 @@ def test_membership_role_change_requires_owner_for_owner_privileges(actor, curre
         with pytest.raises(HTTPException) as error:
             oidc_sessions._validate_role_change(actor, current, new)
         assert error.value.status_code == 403
+
+
+def test_oidc_login_sets_browser_binding_cookie_and_stores_only_its_hash(monkeypatch):
+    import hashlib
+    from urllib.parse import parse_qs, urlsplit
+
+    class FakeConnection:
+        def __init__(self):
+            self.statements = []
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, statement, parameters=()):
+            self.statements.append((statement, parameters))
+            return self
+
+    fake = FakeConnection()
+    monkeypatch.setenv("ZENTRAX_OIDC_ISSUER", "https://issuer.example")
+    monkeypatch.setenv("ZENTRAX_OIDC_CLIENT_ID", "zentrax-client")
+    monkeypatch.setenv("ZENTRAX_OIDC_REDIRECT_URI", "https://app.example/auth/oidc/callback")
+    monkeypatch.setenv("ZENTRAX_OIDC_TENANT_ID", "11111111-1111-4111-8111-111111111111")
+    monkeypatch.setattr(oidc_sessions, "pooled_connection", lambda: fake)
+    monkeypatch.setattr(
+        oidc_sessions, "_discovery",
+        lambda _issuer: {"authorization_endpoint": "https://issuer.example/authorize"},
+    )
+
+    response = oidc_sessions.login()
+    state_cookie = response.headers["set-cookie"].split(";", 1)[0].split("=", 1)[1]
+    insert = next(
+        params for sql, params in fake.statements
+        if "INSERT INTO oidc_login_states" in sql
+    )
+    assert response.status_code == 302
+    assert "HttpOnly" in response.headers["set-cookie"]
+    assert "Secure" in response.headers["set-cookie"]
+    assert insert[4] == hashlib.sha256(state_cookie.encode()).hexdigest()
+    assert state_cookie not in repr(insert)
+    params = parse_qs(urlsplit(response.headers["location"]).query)
+    assert params["code_challenge_method"] == ["S256"]
+
+
+def test_oidc_state_cookie_is_host_scoped_and_short_lived():
+    assert oidc_sessions.STATE_COOKIE_NAME.startswith("__Host-")
+    assert oidc_sessions.STATE_SECONDS <= 300
+
+
+def test_state_changing_oidc_routes_reject_cross_origin_requests():
+    cfg = {"ZENTRAX_OIDC_REDIRECT_URI": "https://app.example/auth/oidc/callback"}
+    same_origin = Request({
+        "type": "http", "headers": [(b"origin", b"https://app.example"),
+                                    (b"sec-fetch-site", b"same-origin")],
+        "method": "POST", "path": "/auth/oidc/logout", "query_string": b"",
+        "server": ("app.example", 443), "scheme": "https",
+    })
+    oidc_sessions._require_same_origin(same_origin, cfg)
+
+    cross_origin = Request({
+        "type": "http", "headers": [(b"origin", b"https://attacker.example"),
+                                    (b"sec-fetch-site", b"cross-site")],
+        "method": "PUT", "path": "/auth/oidc/members/user/role", "query_string": b"",
+        "server": ("app.example", 443), "scheme": "https",
+    })
+    with pytest.raises(HTTPException) as error:
+        oidc_sessions._require_same_origin(cross_origin, cfg)
+    assert error.value.status_code == 403

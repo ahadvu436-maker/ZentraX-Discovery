@@ -11,6 +11,7 @@ REFERENCE_FIELDS = {
     "depends_on": "depends_on",
     "dependency_ids": "depends_on",
     "attached_to": "attached_to",
+    "attached_instance_ids": "attached_to",
     "network_id": "network",
     "subnet_id": "network",
     "vpc_id": "network",
@@ -18,6 +19,9 @@ REFERENCE_FIELDS = {
     "backup_vault_id": "backup",
     "backup_plan_id": "backup",
     "source_resource_id": "backup",
+    "source_resource_arn": "backup",
+    "backup_vault_arn": "backup",
+    "backup_plan_arn": "backup",
 }
 
 

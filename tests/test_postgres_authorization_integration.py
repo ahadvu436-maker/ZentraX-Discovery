@@ -61,6 +61,13 @@ def test_real_postgres_persists_grants_and_enforces_rls_between_tenants():
     assert repo.revoke(tenant_id=tenant_a, grant_id=grant_a.grant_id) is True
     assert repo.get(tenant_id=tenant_a, grant_id=grant_a.grant_id) is None
     assert repo.get(tenant_id=tenant_b, grant_id=grant_b.grant_id) == grant_b
+    assert repo.list(tenant_id=tenant_a) == []
+    assert [grant.grant_id for grant in repo.list(tenant_id=tenant_b)] == [grant_b.grant_id]
+
+    from backend.app.postgres_audit_chain import PostgresAuditChainRepository
+    audit = PostgresAuditChainRepository(dsn=DSN)
+    assert audit.verify(tenant_id=tenant_a)["checked_events"] == 2
+    assert audit.verify(tenant_id=tenant_b)["checked_events"] == 1
 
 
 def test_real_postgres_persists_scan_assets_with_tenant_row_level_isolation():
@@ -153,14 +160,16 @@ def test_real_postgres_cloud_job_queue_is_durable_and_tenant_scoped():
     audit = PostgresAuditChainRepository(dsn=DSN)
     verified = audit.verify(tenant_id=tenant_a)
     assert verified["valid"] is True
-    assert verified["checked_events"] == 3
+    assert verified["checked_events"] == 5
     events = audit.list_events(tenant_id=tenant_a)
     assert [event["action"] for event in events] == [
         "cloud_discovery.job_retry_scheduled",
         "cloud_discovery.job_started",
         "cloud_discovery.job_queued",
+        "cloud_authorization.grant_revoked",
+        "cloud_authorization.grant_created",
     ]
-    assert audit.verify(tenant_id=tenant_b)["checked_events"] == 0
+    assert audit.verify(tenant_id=tenant_b)["checked_events"] == 1
 
     with psycopg.connect(DSN) as connection:
         # No tenant context cannot read audit rows.
