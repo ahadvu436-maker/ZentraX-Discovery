@@ -208,3 +208,26 @@ def test_gcp_resolver_rejects_non_service_account_secret(monkeypatch):
             tenant_id="tenant-a", provider="gcp",
             credential_reference="vault://tenant-a/gcp",
         )
+
+
+def test_aws_secret_rotation_is_observed_on_the_next_job(monkeypatch):
+    binding = _binding(
+        "aws",
+        role_arn="arn:aws:iam::123456789012:role/ZentraXReadOnly",
+        external_id_secret_arn=SECRET_ARN,
+    )
+    factory = SessionFactory("external-id-v1")
+    resolver = _resolver(monkeypatch, binding, factory)
+
+    resolver.resolve(
+        tenant_id="tenant-a", provider="aws",
+        credential_reference="vault://tenant-a/aws",
+    )
+    factory.source.secrets.value = "external-id-v2"
+    resolver.resolve(
+        tenant_id="tenant-a", provider="aws",
+        credential_reference="vault://tenant-a/aws",
+    )
+
+    assert factory.source.sts.kwargs["ExternalId"] == "external-id-v2"
+    assert factory.source.secrets.kwargs["VersionStage"] == "AWSCURRENT"
