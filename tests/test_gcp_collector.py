@@ -40,14 +40,26 @@ def test_gcp_collector_normalizes_compute_sql_storage_and_backup():
         SimpleNamespace(asset_type="backupdr.googleapis.com/BackupVault",
                        name="//backupdr.googleapis.com/projects/demo/locations/us/backupVaults/v1",
                        display_name="vault", location="us", state=""),
+        SimpleNamespace(asset_type="compute.googleapis.com/Firewall",
+                       name="//compute.googleapis.com/projects/demo/global/firewalls/public-ssh",
+                       display_name="public-ssh", location="global", state="",
+                       additional_attributes={
+                           "direction": "INGRESS",
+                           "sourceRanges": ["0.0.0.0/0"],
+                           "allowed": [{"IPProtocol": "tcp", "ports": ["22"]}],
+                       }),
     ])
     result = GcpDiscoveryCollector(GcpScope(("demo-project",)), client=client).collect()
     assert client.requests == [{
         "scope": "projects/demo-project", "query": "", "asset_types": []
     }]
     assert {a["asset_type"] for a in result["assets"]} == {
-        "compute_instance", "database_instance", "storage_bucket", "backup_configuration"
+        "compute_instance", "database_instance", "storage_bucket", "backup_configuration",
+        "network_security_group"
     }
+    firewall = next(a for a in result["assets"] if a["asset_type"] == "network_security_group")
+    assert firewall["observed"]["ip_permissions"][0]["source_ranges"] == ["0.0.0.0/0"]
+    assert firewall["observed"]["ip_permissions"][0]["from_port"] == 22
     assert result["collection_errors"] == []
 
 
