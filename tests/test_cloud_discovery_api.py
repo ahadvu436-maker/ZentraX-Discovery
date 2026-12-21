@@ -159,6 +159,7 @@ def test_persisted_csv_and_pdf_exports_include_all_service_evidence(monkeypatch)
     monkeypatch.setattr(api, "_tenant_from_key", lambda *_args: "11111111-1111-4111-8111-111111111111")
     monkeypatch.setattr(api, "_require_permission", lambda *_args: None)
     monkeypatch.setattr(api, "_load_completed_cloud_report", lambda *_args: report)
+    monkeypatch.setattr(api, "_append_cloud_audit_event", lambda *_args, **_kwargs: None)
     request = Request({
         "type": "http", "headers": [], "method": "GET",
         "path": "/api/v1/cloud-discovery/scans/scan-1/report.csv",
