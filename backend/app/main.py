@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
@@ -99,7 +100,7 @@ async def enforce_rate_limit(request: Request, call_next):
     if request.url.path.startswith("/api/"):
         client_ip = request.client.host if request.client else "unknown"
         client_key = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
-        if not allow_api_request(client_key):
+        if not await run_in_threadpool(allow_api_request, client_key):
             return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
     return await call_next(request)
 
