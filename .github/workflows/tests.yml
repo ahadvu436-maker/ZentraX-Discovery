@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, 'enterprise-readiness/**', 'discovery/**']
   pull_request:
-    branches: [main, 'enterprise-readiness/**']
+    branches: [main, 'enterprise-readiness/**', 'discovery/**']
 
 permissions:
   contents: read
