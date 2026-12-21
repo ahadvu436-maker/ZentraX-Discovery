@@ -29,7 +29,16 @@ def test_gcp_collector_normalizes_compute_sql_storage_and_backup():
         SimpleNamespace(asset_type="compute.googleapis.com/Instance",
                        name="//compute.googleapis.com/projects/demo/zones/us-central1-a/instances/web",
                        display_name="web", location="us-central1-a", state="RUNNING",
-                       additional_attributes={}),
+                       additional_attributes={"networkInterfaces": [{
+                           "network": "https://www.googleapis.com/compute/v1/projects/demo/global/networks/vpc",
+                           "subnetwork": "https://www.googleapis.com/compute/v1/projects/demo/regions/us-central1/subnetworks/subnet",
+                       }]}),
+        SimpleNamespace(asset_type="compute.googleapis.com/Network",
+                       name="//compute.googleapis.com/projects/demo/global/networks/vpc",
+                       display_name="vpc", location="global", state=""),
+        SimpleNamespace(asset_type="compute.googleapis.com/Subnetwork",
+                       name="//compute.googleapis.com/projects/demo/regions/us-central1/subnetworks/subnet",
+                       display_name="subnet", location="us-central1", state=""),
         SimpleNamespace(asset_type="sqladmin.googleapis.com/Instance",
                        name="//sqladmin.googleapis.com/projects/demo/instances/db",
                        display_name="db", location="us-central1", state="RUNNABLE",
@@ -55,7 +64,12 @@ def test_gcp_collector_normalizes_compute_sql_storage_and_backup():
     }]
     assert {a["asset_type"] for a in result["assets"]} == {
         "compute_instance", "database_instance", "storage_bucket", "backup_configuration",
-        "network_security_group"
+        "network_security_group", "virtual_network", "network_subnet"
+    }
+    instance = next(a for a in result["assets"] if a["asset_type"] == "compute_instance")
+    assert set(instance["observed"]["references"]) == {
+        "//compute.googleapis.com/projects/demo/global/networks/vpc",
+        "//compute.googleapis.com/projects/demo/regions/us-central1/subnetworks/subnet",
     }
     firewall = next(a for a in result["assets"] if a["asset_type"] == "network_security_group")
     assert firewall["observed"]["ip_permissions"][0]["source_ranges"] == ["0.0.0.0/0"]
