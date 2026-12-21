@@ -112,18 +112,27 @@ export default function App() {
 
   async function connectApi(event: FormEvent) {
     event.preventDefault();
-    if (!apiKey.trim()) { setNotice({ kind: "error", message: "Enter the tenant API key to connect." }); return; }
     setConnecting(true);
     try {
-      const health = await fetch(`${apiBase.replace(/\/$/, "")}/health`);
+      const base = apiBase.replace(/\/$/, "");
+      const health = await fetch(`${base}/health`, { credentials: "include" });
       if (!health.ok) throw new Error(`API health check failed (${health.status}).`);
-      await loadScans(apiKey, apiBase);
+      if (!apiKey.trim()) {
+        const session = await fetch(`${base}/auth/oidc/session`, { credentials: "include" });
+        if (!session.ok) throw new Error("No active SSO session. Sign in with SSO or enter a tenant API key.");
+      }
+      await loadScans(apiKey.trim(), apiBase);
       setConnected(true);
-      setNotice({ kind: "success", message: "API connected. Data shown is limited to the authenticated tenant." });
+      setNotice({ kind: "success", message: "Connected. Data is restricted to the authenticated tenant and assigned role." });
     } catch (error) {
       setConnected(false);
       setNotice({ kind: "error", message: error instanceof Error ? error.message : "Connection failed." });
     } finally { setConnecting(false); }
+  }
+
+  function startSso() {
+    const base = apiBase.replace(/\/$/, "");
+    window.location.assign(`${base}/auth/oidc/login`);
   }
 
   async function refresh() {
@@ -179,10 +188,17 @@ export default function App() {
     catch (error) { setNotice({ kind: "error", message: error instanceof Error ? error.message : "Export failed." }); }
   }
 
-  function disconnect() {
+  async function disconnect() {
+    if (!apiKey) {
+      try {
+        await fetch(`${apiBase.replace(/\/$/, "")}/auth/oidc/logout`, {
+          method: "POST", credentials: "include"
+        });
+      } catch { /* Local UI state is still cleared if the session service is unavailable. */ }
+    }
     setConnected(false); setApiKey(""); setScans([]); setScanId("");
     setAssets([]); setFindings([]); setAnalysis(null);
-    setNotice({ kind: "info", message: "Disconnected. The API key was held in memory only and has been cleared." });
+    setNotice({ kind: "info", message: "Disconnected. Local credentials and scan data have been cleared from this page." });
   }
 
   const highFindings = findings.filter((item) => ["critical", "high"].includes(item.severity.toLowerCase())).length;
@@ -223,7 +239,7 @@ export default function App() {
           <div className="breadcrumb"><button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><span>Workspace</span><span className="crumb-slash">/</span><b>{page.title}</b></div>
           <div className="topbar-right">
             <div className={`connection-pill ${connected ? "connected" : ""}`}><span className="status-dot" />{connected ? "API connected" : "Not connected"}</div>
-            {connected && <button className="text-button" onClick={disconnect}>Disconnect</button>}
+            {connected && <button className="text-button" onClick={() => void disconnect()}>Disconnect</button>}
             <div className="avatar">ZX</div>
           </div>
         </header>
@@ -241,11 +257,12 @@ export default function App() {
 
           {!connected && <section className="connection-panel" id="connection-panel">
             <div className="connection-icon"><KeyRound size={21} /></div>
-            <div className="connection-copy"><h2>Connect to your ZentraX API</h2><p>Use a tenant API key issued by your administrator. The key remains in page memory only and is cleared when you disconnect or reload.</p></div>
+            <div className="connection-copy"><h2>Connect to your ZentraX API</h2><p>Use a tenant API key or sign in through the configured OIDC identity provider. Browser SSO requires the API to be available on the same origin through your TLS reverse proxy.</p></div>
             <form className="connect-form" onSubmit={connectApi}>
               <label>API base URL <input value={apiBase} onChange={(e) => setApiBase(e.target.value)} placeholder="Leave blank for same-origin / local proxy" /></label>
-              <label>Tenant API key <input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Paste your API key" required /></label>
+              <label>Tenant API key (optional when using SSO) <input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Paste your API key" /></label>
               <button className="primary-button" type="submit" disabled={connecting}>{connecting ? "Connecting…" : "Connect securely"} <ArrowRight size={16} /></button>
+              <button className="secondary-button" type="button" onClick={startSso}>Sign in with enterprise SSO</button>
             </form>
             <div className="connection-foot"><LockKeyhole size={13} /> Never paste cloud provider credentials here. Use approved server-side secret management.</div>
           </section>}
