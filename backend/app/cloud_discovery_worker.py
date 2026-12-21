@@ -15,6 +15,11 @@ from backend.app.server_cloud_credentials import ServerSideCloudCredentialResolv
 from monitoring.prometheus_metrics import WORKER_JOBS, WORKER_JOB_DURATION
 
 
+def metrics_bind_address() -> str:
+    """Use a private default; deployments must opt in to a routable bind address."""
+    return os.getenv("ZENTRAX_WORKER_METRICS_BIND", "127.0.0.1")
+
+
 def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
     tenant_id = str(UUID(tenant_id))
     worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}"
@@ -99,7 +104,7 @@ def main() -> None:
     metrics_port = int(os.getenv("ZENTRAX_WORKER_METRICS_PORT", "8001"))
     if metrics_port > 0:
         from prometheus_client import start_http_server
-        start_http_server(metrics_port, addr=os.getenv("ZENTRAX_WORKER_METRICS_BIND", "0.0.0.0"))
+        start_http_server(metrics_port, addr=metrics_bind_address())
     while True:
         if not run_once(tenant_id=tenant_id):
             time.sleep(poll_seconds)
