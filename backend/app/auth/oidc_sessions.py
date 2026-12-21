@@ -212,7 +212,7 @@ def callback(code: str, state: str, request: Request) -> Response:
         raise HTTPException(401, "OIDC ID token validation failed") from exc
     # No browser session is issued unless the trusted IdP attests an MFA method.
     try:
-        enforce_mfa_claims(claims, required=os.getenv("ZENTRAX_OIDC_REQUIRE_MFA", "true").lower() in {"1", "true", "yes"})
+        enforce_mfa_claims(claims, required=os.getenv("ZENTRAX_OIDC_REQUIRE_MFA", "true").strip().lower() not in {"0", "false", "no"})
     except OIDCValidationError as exc:
         raise HTTPException(403, "The identity provider did not attest the required MFA") from exc
     subject = claims.get("sub")
