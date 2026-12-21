@@ -150,7 +150,7 @@ class PostgresCloudScanRepository:
                     references = observed.get("references") or []
                     if not isinstance(references, list):
                         references = []
-                    normalized.append({
+                    normalized_asset = {
                         "id": external_id,
                         "resource_id": external_id,
                         "name": str(asset.get("name") or external_id),
@@ -159,7 +159,18 @@ class PostgresCloudScanRepository:
                         "category": str(asset.get("asset_type") or "cloud_resource"),
                         "metadata": observed,
                         "depends_on": references,
-                    })
+                    }
+                    # Promote only known, explicit provider resource identifiers into
+                    # graph inputs. Never infer relationships from names or topology.
+                    for reference_field in (
+                        "dependency_ids", "attached_to", "attached_instance_ids",
+                        "network_id", "subnet_id", "vpc_id", "security_group_ids",
+                        "backup_vault_id", "backup_plan_id", "source_resource_id",
+                        "source_resource_arn", "backup_vault_arn", "backup_plan_arn",
+                    ):
+                        if observed.get(reference_field) is not None:
+                            normalized_asset[reference_field] = observed[reference_field]
+                    normalized.append(normalized_asset)
 
                 dependency_map = build_dependency_map(normalized)
                 for edge in dependency_map["edges"]:
