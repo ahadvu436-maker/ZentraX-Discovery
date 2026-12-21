@@ -126,10 +126,7 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
         status = PostgresCloudScanRepository().complete_queued_scan(
             tenant_id=tenant_id, scan_id=job["scan_id"],
             provider=job["provider"], scope=scope, result=result,
-        )
-        jobs.complete(
-            tenant_id=tenant_id, job_id=job["job_id"],
-            scan_id=job["scan_id"], status=status, worker_id=worker_id,
+            job_id=job["job_id"], worker_id=worker_id,
         )
         outcome = status
         logger.info(
