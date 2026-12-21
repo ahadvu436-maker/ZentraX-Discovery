@@ -292,9 +292,7 @@ def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Req
             if owners <= 1:
                 raise HTTPException(409, "The tenant must retain at least one owner")
         connection.execute(
-            """INSERT INTO tenant_memberships(tenant_id,user_id,role)
-               VALUES (%s,%s,%s)
-               ON CONFLICT (tenant_id,user_id) DO UPDATE SET role=EXCLUDED.role""",
+            "SELECT set_tenant_membership_role(%s, %s, %s)",
             (tenant_id, target_user_id, payload.role.value),
         )
     return {"tenant_id": tenant_id, "user_id": target_user_id, "role": payload.role.value}
