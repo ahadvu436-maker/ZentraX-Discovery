@@ -33,7 +33,42 @@ DO $$
 BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zentrax_app') THEN
    GRANT SELECT, INSERT, DELETE ON oidc_login_states TO zentrax_app;
-   GRANT INSERT (tenant_id, user_id, role), UPDATE (role) ON tenant_memberships TO zentrax_app;
+   REVOKE INSERT, UPDATE, DELETE ON tenant_memberships FROM zentrax_app;
    GRANT SELECT, INSERT, UPDATE, DELETE ON auth_sessions TO zentrax_app;
+ END IF;
+END $$;
+
+-- The application cannot mutate membership rows directly. A narrowly scoped
+-- SECURITY DEFINER routine enforces tenant context and validates role values.
+CREATE OR REPLACE FUNCTION set_tenant_membership_role(
+    p_tenant_id UUID,
+    p_user_id UUID,
+    p_role TEXT
+) RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF NULLIF(current_setting('app.tenant_id', true), '') IS DISTINCT FROM p_tenant_id::text THEN
+        RAISE EXCEPTION 'tenant context mismatch' USING ERRCODE = '42501';
+    END IF;
+    IF p_role NOT IN ('owner', 'admin', 'analyst', 'viewer') THEN
+        RAISE EXCEPTION 'invalid membership role' USING ERRCODE = '22023';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM users WHERE id = p_user_id) THEN
+        RAISE EXCEPTION 'user does not exist' USING ERRCODE = '23503';
+    END IF;
+    INSERT INTO tenant_memberships(tenant_id, user_id, role)
+    VALUES (p_tenant_id, p_user_id, p_role)
+    ON CONFLICT (tenant_id, user_id)
+    DO UPDATE SET role = EXCLUDED.role;
+END;
+$$;
+REVOKE ALL ON FUNCTION set_tenant_membership_role(UUID, UUID, TEXT) FROM PUBLIC;
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zentrax_app') THEN
+   GRANT EXECUTE ON FUNCTION set_tenant_membership_role(UUID, UUID, TEXT) TO zentrax_app;
  END IF;
 END $$;
