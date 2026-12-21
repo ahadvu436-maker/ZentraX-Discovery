@@ -16,21 +16,22 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
     import psycopg
 
     from backend.app.postgres_scan_repository import PostgresCloudScanRepository
+    from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
 
     tenant_id = "11111111-1111-4111-8111-111111111111"
     repository = PostgresCloudScanRepository(dsn=DSN)
-    scan_id = repository.create_queued_scan(
+    jobs = PostgresCloudJobRepository(dsn=DSN)
+    queued = jobs.enqueue(
         tenant_id=tenant_id,
+        grant_id="ci-persisted-grant",
         authorization_reference="CI-CUSTOMER-AUTH",
         provider="aws",
         scope={"account_id": "123456789012", "regions": ["us-east-1"]},
     )
+    scan_id = queued["scan_id"]
     try:
-        with psycopg.connect(ADMIN_DSN) as admin:
-            admin.execute(
-                "UPDATE scans SET status='running', started_at=now() WHERE id=%s",
-                (scan_id,),
-            )
+        claimed = jobs.claim_next(tenant_id=tenant_id, worker_id="ci-worker")
+        assert claimed is not None and claimed["scan_id"] == scan_id
 
         result = {
             "assets": [
