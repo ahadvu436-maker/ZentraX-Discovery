@@ -84,6 +84,7 @@ class AwsDiscoveryCollector:
                     ("get_public_access_block", "public_access_block", "PublicAccessBlockConfiguration"),
                     ("get_bucket_policy_status", "policy_status", "PolicyStatus"),
                     ("get_bucket_acl", "acl", "Grants"),
+                    ("get_bucket_location", "location", "LocationConstraint"),
                     ("get_bucket_encryption", "encryption_configuration", "ServerSideEncryptionConfiguration"),
                     ("get_bucket_versioning", "versioning", "VersioningConfiguration"),
                 ):
@@ -129,10 +130,13 @@ class AwsDiscoveryCollector:
                     (observed.get("policy_is_public") is True and not restrict_public_buckets)
                     or (acl_public and not ignore_public_acls)
                 )
+                bucket_region = observed.get("location") or "us-east-1"
+                if bucket_region == "EU":
+                    bucket_region = "eu-west-1"
                 assets.append({
                     "provider": "aws", "asset_type": "storage_bucket",
                     "resource_id": f"arn:aws:s3:::{name}", "name": name,
-                    "region": "global-or-unresolved",
+                    "region": bucket_region,
                     "observed": observed,
                     "evidence_source": "s3.list_buckets+bucket_configuration",
                 })
