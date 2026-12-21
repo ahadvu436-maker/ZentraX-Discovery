@@ -28,6 +28,11 @@ jobs:
           pip install -r requirements-cloud.txt
       - name: Run automated tests
         run: pytest -q
+      - name: Validate enterprise Compose and build container image
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.enterprise.yml config --quiet
+          docker build --tag zentrax-discovery:ci .
       - name: Validate Prometheus configuration and alert rules
         run: |
           docker run --rm --entrypoint=/bin/promtool -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v2.54.1 check config /etc/prometheus/prometheus.yml
