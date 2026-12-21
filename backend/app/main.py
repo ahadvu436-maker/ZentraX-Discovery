@@ -135,7 +135,7 @@ def connect():
             raise RuntimeError("A UUID tenant context is required for PostgreSQL persistence.") from exc
         try:
             import psycopg
-            from psycopg.rows import dict_row
+            from psycopg.rows import dict_row, tuple_row
         except ImportError as exc:
             raise RuntimeError("Install requirements-cloud.txt for PostgreSQL runtime support.") from exc
         from backend.app.postgres_runtime import pooled_connection
@@ -145,7 +145,7 @@ def connect():
                 raw.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
                 yield PostgresCompatConnection(raw)
             finally:
-                raw.row_factory = None
+                raw.row_factory = tuple_row
         return
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
