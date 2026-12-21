@@ -1,0 +1,91 @@
+"""End-to-end persistence of live cloud scan service outputs in PostgreSQL."""
+import os
+import uuid
+
+import pytest
+
+DSN = os.getenv("ZENTRAX_POSTGRES_DSN")
+ADMIN_DSN = os.getenv("POSTGRES_ADMIN_DSN")
+pytestmark = pytest.mark.skipif(
+    not DSN or not ADMIN_DSN,
+    reason="PostgreSQL integration DSNs are not configured",
+)
+
+
+def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
+    import psycopg
+
+    from backend.app.postgres_scan_repository import PostgresCloudScanRepository
+
+    tenant_id = "11111111-1111-4111-8111-111111111111"
+    repository = PostgresCloudScanRepository(dsn=DSN)
+    scan_id = repository.create_queued_scan(
+        tenant_id=tenant_id,
+        authorization_reference="CI-CUSTOMER-AUTH",
+        provider="aws",
+        scope={"account_id": "123456789012", "regions": ["us-east-1"]},
+    )
+    try:
+        with psycopg.connect(ADMIN_DSN) as admin:
+            admin.execute(
+                "UPDATE scans SET status='running', started_at=now() WHERE id=%s",
+                (scan_id,),
+            )
+
+        result = {
+            "assets": [
+                {
+                    "resource_id": "vpc-001",
+                    "asset_type": "virtual_network",
+                    "name": "production-vpc",
+                    "region": "us-east-1",
+                    "observed": {},
+                    "evidence_source": "ci.fixture",
+                },
+                {
+                    "resource_id": "i-001",
+                    "asset_type": "compute_instance",
+                    "name": "public-instance",
+                    "region": "us-east-1",
+                    "observed": {
+                        "references": ["vpc-001"],
+                        "publicly_accessible": True,
+                    },
+                    "evidence_source": "ci.fixture",
+                },
+                {
+                    "resource_id": "backup-001",
+                    "asset_type": "backup_configuration",
+                    "name": "backup-vault",
+                    "region": "us-east-1",
+                    "observed": {"encrypted": False, "status": "failed"},
+                    "evidence_source": "ci.fixture",
+                },
+            ],
+            "collection_errors": [],
+            "limitations": ["CI fixture only; not a customer cloud account."],
+        }
+        status = repository.complete_queued_scan(
+            tenant_id=tenant_id,
+            scan_id=scan_id,
+            provider="aws",
+            scope={"account_id": "123456789012", "regions": ["us-east-1"]},
+            result=result,
+        )
+        assert status == "succeeded"
+
+        report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
+        assert report is not None
+        assert report["summary"] == {
+            "asset_count": 3, "dependency_count": 1, "finding_count": 5
+        }
+        assert report["status"] == "succeeded"
+        assert report["dependencies"][0]["relation"] == "depends_on"
+        codes = {finding["code"] for finding in report["findings"]}
+        assert "PUBLICLY_ACCESSIBLE_ASSET" in codes
+        assert "BACKUP_ENCRYPTION_NOT_EVIDENCED" in codes
+        assert "UNENCRYPTED_ASSET" in codes
+        assert "BACKUP_RECOVERY_POINT_UNHEALTHY" in codes
+    finally:
+        with psycopg.connect(ADMIN_DSN) as admin:
+            admin.execute("DELETE FROM scans WHERE id=%s", (scan_id,))

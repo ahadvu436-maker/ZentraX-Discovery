@@ -4,9 +4,13 @@ from __future__ import annotations
 import json
 import csv
 import io
+import html
 import os
 import sqlite3
 import uuid
+import re
+import hashlib
+from contextvars import ContextVar
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,26 +18,68 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
+from backend.app.auth.oidc_sessions import router as oidc_router
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
 from backend.app.security.rate_limit import FixedWindowRateLimiter
+from monitoring.prometheus_metrics import (HTTP_REQUESTS, HTTP_DURATION, RATE_LIMIT_REJECTIONS, DB_POOL_WAITING, prometheus_payload)
 from dependency_engine.mapper import build_dependency_map
 from backup_discovery.analyzer import analyze_backup_assets
 from risk_analysis.engine import analyze_risks
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
+_CURRENT_TENANT: ContextVar[str | None] = ContextVar("zentrax_current_tenant", default=None)
+_CURRENT_ROLE: ContextVar[str | None] = ContextVar("zentrax_current_role", default=None)
+_POSTGRES_TABLES = {
+    "scans": "demo_scans", "assets": "demo_assets",
+    "dependencies": "demo_dependencies", "findings": "demo_findings",
+    "audit_events": "demo_audit_events",
+}
+
+
+class PostgresCompatConnection:
+    """Translate the small SQLite-style query surface used by the demo API."""
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+
+    def execute(self, statement: str, parameters: tuple = ()):
+        for old, new in _POSTGRES_TABLES.items():
+            statement = re.sub(rf"\b{old}\b", new, statement)
+        return self._connection.execute(statement.replace("?", "%s"), parameters)
+
+
+def postgres_enabled() -> bool:
+    return bool(os.getenv("ZENTRAX_POSTGRES_DSN"))
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Initialize local persistence during application startup."""
     init_db()
     yield
+    if postgres_enabled():
+        from backend.app.postgres_runtime import close_pool
+        close_pool()
 
 
 rate_limiter = FixedWindowRateLimiter(limit=int(os.getenv("ZENTRAX_RATE_LIMIT", "120")), window_seconds=60)
+_postgres_rate_limiter = None
+
+def allow_api_request(key: str) -> bool:
+    global _postgres_rate_limiter
+    if not postgres_enabled():
+        return rate_limiter.allow(key)
+    if _postgres_rate_limiter is None:
+        from backend.app.postgres_rate_limiter import PostgresRateLimiter
+        _postgres_rate_limiter = PostgresRateLimiter(
+            limit=int(os.getenv("ZENTRAX_RATE_LIMIT", "120")),
+            window_seconds=int(os.getenv("ZENTRAX_RATE_WINDOW_SECONDS", "60")),
+        )
+    return _postgres_rate_limiter.allow(key)
 
 app = FastAPI(
     title="ZentraX Discovery API",
@@ -41,40 +87,91 @@ app = FastAPI(
     description="Read-only infrastructure inventory and resilience gap assessment. Demo data only; customer connectors require explicit authorization.",
     lifespan=lifespan,
 )
+app.include_router(oidc_router)
+
+@app.middleware("http")
+async def isolate_request_tenant_context(request: Request, call_next):
+    tenant_token = _CURRENT_TENANT.set(None)
+    role_token = _CURRENT_ROLE.set(None)
+    try:
+        return await call_next(request)
+    finally:
+        _CURRENT_ROLE.reset(role_token)
+        _CURRENT_TENANT.reset(tenant_token)
+
+
+@app.middleware("http")
+async def collect_http_metrics(request: Request, call_next):
+    import time
+    started = time.perf_counter()
+    status = "500"
+    try:
+        response = await call_next(request)
+        status = str(response.status_code)
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        HTTP_REQUESTS.labels(request.method, route, status).inc()
+        HTTP_DURATION.labels(request.method, route).observe(time.perf_counter() - started)
+
 
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
     """Apply a per-client fixed-window limit to API routes in this demo process."""
     if request.url.path.startswith("/api/"):
-        client_key = request.client.host if request.client else "unknown"
-        if not rate_limiter.allow(client_key):
+        client_ip = request.client.host if request.client else "unknown"
+        client_key = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+        if not await run_in_threadpool(allow_api_request, client_key):
+            RATE_LIMIT_REJECTIONS.inc()
             return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
     return await call_next(request)
 
 
 def require_permission(permission: Permission):
     def dependency(tenant_id: str = Depends(tenant)) -> None:
-        raw_roles = os.getenv("ZENTRAX_TENANT_ROLES", "{}")
-        try:
-            role_map = json.loads(raw_roles)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=503, detail="Role configuration is invalid")
-        if not isinstance(role_map, dict):
-            raise HTTPException(status_code=503, detail="Role configuration is invalid")
-        role = role_map.get(tenant_id, "viewer")
+        role = _CURRENT_ROLE.get()
+        if role is None:
+            raw_roles = os.getenv("ZENTRAX_TENANT_ROLES", "{}")
+            try:
+                role_map = json.loads(raw_roles)
+            except json.JSONDecodeError:
+                raise HTTPException(status_code=503, detail="Role configuration is invalid")
+            if not isinstance(role_map, dict):
+                raise HTTPException(status_code=503, detail="Role configuration is invalid")
+            role = role_map.get(tenant_id, "viewer")
         try:
             authorize(role, permission)
         except AuthorizationError:
             raise HTTPException(status_code=403, detail="Insufficient role permissions")
     return dependency
 
-
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 @contextmanager
 def connect():
-    """Yield a SQLite connection and always close it after the transaction."""
+    """Yield a tenant-scoped PostgreSQL or local SQLite transaction."""
+    dsn = os.getenv("ZENTRAX_POSTGRES_DSN")
+    if dsn:
+        try:
+            tenant_id = str(uuid.UUID(_CURRENT_TENANT.get() or ""))
+        except ValueError as exc:
+            raise RuntimeError("A UUID tenant context is required for PostgreSQL persistence.") from exc
+        try:
+            import psycopg
+            from psycopg.rows import dict_row, tuple_row
+        except ImportError as exc:
+            raise RuntimeError("Install requirements-cloud.txt for PostgreSQL runtime support.") from exc
+        from backend.app.postgres_runtime import pooled_connection
+        with pooled_connection() as raw:
+            raw.row_factory = dict_row
+            try:
+                raw.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                yield PostgresCompatConnection(raw)
+            finally:
+                raw.row_factory = tuple_row
+        return
+
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
@@ -84,7 +181,25 @@ def connect():
     finally:
         db.close()
 
+
 def init_db() -> None:
+    dsn = os.getenv("ZENTRAX_POSTGRES_DSN")
+    if dsn:
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise RuntimeError("PostgreSQL is configured but psycopg is not installed.") from exc
+        with psycopg.connect(dsn) as db:
+            for table in ("demo_scans", "demo_assets", "demo_dependencies", "demo_findings", "demo_audit_events"):
+                row = db.execute(
+                    "SELECT c.relrowsecurity AND c.relforcerowsecurity "
+                    "FROM pg_class c WHERE c.oid = to_regclass(%s)",
+                    (f"public.{table}",),
+                ).fetchone()
+                if row is None or row[0] is not True:
+                    raise RuntimeError(f"Required PostgreSQL table {table} is missing or RLS is not enforced; apply migrations.")
+        return
+
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS scans (
@@ -111,11 +226,26 @@ def init_db() -> None:
         );
         """)
 
-def tenant(x_api_key: str | None = Header(default=None)) -> str:
-    try:
-        return resolve_tenant(x_api_key)
-    except TenantAuthenticationError:
-        raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
+async def tenant(request: Request, x_api_key: str | None = Header(default=None)) -> str:
+    if x_api_key:
+        try:
+            tenant_id = resolve_tenant(x_api_key)
+        except TenantAuthenticationError:
+            raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
+    else:
+        from backend.app.auth.oidc_sessions import resolve_session
+        identity = await run_in_threadpool(resolve_session, request)
+        if not identity:
+            raise HTTPException(status_code=401, detail="A valid tenant API key or OIDC session is required.")
+        tenant_id = identity["tenant_id"]
+        _CURRENT_ROLE.set(identity["role"])
+    if postgres_enabled():
+        try:
+            tenant_id = str(uuid.UUID(tenant_id))
+        except ValueError:
+            raise HTTPException(status_code=503, detail="PostgreSQL tenant mappings must use UUID tenant IDs.")
+    _CURRENT_TENANT.set(tenant_id)
+    return tenant_id
 
 def require_scan_access(scan_id: str, tenant_id: str) -> None:
     """Fail closed when a scan is absent or belongs to another tenant."""
@@ -185,6 +315,28 @@ def demo_inventory(scan_id: str, tenant_id: str) -> tuple[list[dict], list[dict]
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "zentrax-discovery", "version": app.version, "mode": "read-only-demo"}
+
+@app.get("/metrics", include_in_schema=False)
+def metrics_endpoint():
+    payload, media_type = prometheus_payload()
+    return Response(content=payload, media_type=media_type)
+
+
+@app.get("/health/ready")
+def readiness() -> dict:
+    """Readiness probe that fails when the configured PostgreSQL runtime is unavailable."""
+    if not postgres_enabled():
+        return {"status": "ok", "database": "sqlite-development"}
+    try:
+        from backend.app.postgres_runtime import pooled_connection, pool_health
+        with pooled_connection() as connection:
+            connection.execute("SELECT 1")
+        pool = pool_health()
+        DB_POOL_WAITING.set(pool["pool_waiting"])
+        return {"status": "ok", "database": "postgresql", "pool": pool}
+    except Exception as exc:
+        # Never return DSNs, SQL, or provider exception text to health callers.
+        raise HTTPException(status_code=503, detail="PostgreSQL runtime is not ready") from exc
 
 @app.post("/api/v1/scans")
 def create_scan(payload: ScanRequest, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_CREATE))) -> dict:
@@ -289,6 +441,14 @@ def export_report_csv(scan_id: str, tenant_id: str = Depends(tenant), _: None = 
     return Response(content=buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.csv"'})
 
 
+def _pdf_safe_text(value: Any, *, limit: int = 500) -> str:
+    """Bound and XML-escape untrusted values before passing them to ReportLab Paragraph."""
+    text = str(value)
+    if limit < 1:
+        raise ValueError("PDF text limit must be positive")
+    return html.escape(text[:limit], quote=False)
+
+
 @app.get("/api/v1/scans/{scan_id}/report.pdf")
 def export_report_pdf(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> Response:
     from reportlab.lib import colors
@@ -301,20 +461,28 @@ def export_report_pdf(scan_id: str, tenant_id: str = Depends(tenant), _: None = 
     styles = getSampleStyleSheet()
     story = [Paragraph("ZentraX Discovery Assessment", styles["Title"]), Spacer(1, 12)]
     summary = report["summary"]
-    story.append(Paragraph(f"Scan: {scan_id}", styles["Heading2"]))
-    story.append(Paragraph(f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}", styles["BodyText"]))
+    story.append(Paragraph(f"Scan: {_pdf_safe_text(scan_id, limit=128)}", styles["Heading2"]))
+    story.append(Paragraph(
+        f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}",
+        styles["BodyText"],
+    ))
     story.append(Spacer(1, 12))
-    story.append(Paragraph("Findings", styles["Heading2"]))
+    story.append(Paragraph("Findings (first 500)", styles["Heading2"]))
     rows = [["Severity", "Finding", "Evidence"]]
-    for finding in report["findings"]:
-        rows.append([finding["severity"], finding["title"], json.dumps(finding["evidence"], sort_keys=True)[:500]])
+    for finding in report["findings"][:500]:
+        evidence = json.dumps(finding["evidence"], sort_keys=True, ensure_ascii=True)
+        rows.append([
+            _pdf_safe_text(finding["severity"], limit=32),
+            _pdf_safe_text(finding["title"], limit=240),
+            _pdf_safe_text(evidence, limit=500),
+        ])
     table = Table(rows, repeatRows=1, colWidths=[65, 175, 260])
     table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.4, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("FONTSIZE", (0, 0), (-1, -1), 8)]))
     story.append(table)
     story.append(Spacer(1, 12))
     story.append(Paragraph("Limitations", styles["Heading2"]))
-    for limitation in report["limitations"]:
-        story.append(Paragraph(f"• {limitation}", styles["BodyText"]))
+    for limitation in report["limitations"][:50]:
+        story.append(Paragraph(_pdf_safe_text(limitation, limit=500), styles["BodyText"]))
     story.append(Paragraph("This report is evidence from a read-only discovery scan, not a security certification or proof of successful recovery.", styles["Italic"]))
     SimpleDocTemplate(output, pagesize=letter, title="ZentraX Discovery Assessment").build(story)
     return Response(content=output.getvalue(), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'})
@@ -330,3 +498,8 @@ def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permis
 # Tenant-authenticated external-model assistant endpoint.
 from backend.app.asi_api import router as asi_router
 app.include_router(asi_router)
+
+
+# Customer-authorized cloud discovery uses PostgreSQL and server-side role assumption.
+from backend.app.cloud_discovery_api import router as cloud_discovery_router
+app.include_router(cloud_discovery_router)

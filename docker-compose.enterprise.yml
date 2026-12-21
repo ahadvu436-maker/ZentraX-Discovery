@@ -1,0 +1,68 @@
+services:
+  api:
+    build: .
+    image: zentrax-discovery:enterprise
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ZENTRAX_DB_POOL_MIN: ${ZENTRAX_DB_POOL_MIN:-2}
+      ZENTRAX_DB_POOL_MAX: ${ZENTRAX_DB_POOL_MAX:-10}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+  worker:
+    image: zentrax-discovery:enterprise
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "backend.app.cloud_discovery_worker"]
+    env_file: .env
+    environment:
+      ZENTRAX_DB_POOL_MIN: ${ZENTRAX_DB_POOL_MIN:-1}
+      ZENTRAX_DB_POOL_MAX: ${ZENTRAX_WORKER_DB_POOL_MAX:-5}
+      ZENTRAX_WORKER_POLL_SECONDS: ${ZENTRAX_WORKER_POLL_SECONDS:-5}
+      ZENTRAX_WORKER_METRICS_PORT: 8001
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys; sys.exit(0 if os.getenv('ZENTRAX_WORKER_TENANT_ID') else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    expose:
+      - "9090"
+    depends_on:
+      - api
+      - worker
+      - alertmanager
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --config.expand-env
+    env_file: .env
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    expose:
+      - "9093"
+
+volumes:
+  prometheus-data:
+  alertmanager-data:

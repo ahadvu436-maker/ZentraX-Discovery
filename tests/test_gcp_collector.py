@@ -60,3 +60,14 @@ def test_gcp_collection_error_is_reported_per_project():
         "service": "cloud_asset_inventory", "project_id": "demo-project",
         "error": "RuntimeError"
     }]
+
+
+@pytest.mark.parametrize("project_id", ["abc", "abcde", "invalid-", "UpperCase", "bad_project", "a" * 31])
+def test_gcp_scope_rejects_invalid_project_id_shapes(project_id):
+    with pytest.raises(ValueError):
+        GcpScope((project_id,)).validate()
+
+
+@pytest.mark.parametrize("project_id", ["valid1", "demo-project", "project-123"])
+def test_gcp_scope_accepts_valid_project_id_shapes(project_id):
+    GcpScope((project_id,)).validate()

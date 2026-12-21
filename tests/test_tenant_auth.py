@@ -61,6 +61,17 @@ def test_rejects_malformed_authentication_configuration(mapping):
         resolve_tenant("known-secret", mapping)
 
 
+
+def test_rejects_duplicate_json_mapping_members():
+    digest = key_hash("known-secret")
+    mapping = (
+        '{"' + digest + '":"tenant-a",'
+        '"' + digest + '":"tenant-b"}'
+    )
+    with pytest.raises(TenantAuthenticationError, match="duplicate keys"):
+        resolve_tenant("known-secret", mapping)
+
+
 def test_rejects_case_insensitive_duplicate_key_hashes():
     digest = key_hash("known-secret")
     mapping = json.dumps({
