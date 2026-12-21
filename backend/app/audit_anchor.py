@@ -173,10 +173,10 @@ class PostgresAuditAnchorRepository:
         if not self.dsn:
             raise AuditAnchorError("ZENTRAX_POSTGRES_DSN is required.")
         try:
-            import psycopg
+            from backend.app.postgres_runtime import pooled_connection
         except ImportError as exc:
             raise AuditAnchorError("PostgreSQL support is not installed.") from exc
-        return psycopg.connect(self.dsn)
+        return pooled_connection()
 
     @staticmethod
     def _tenant(value: str) -> str:
