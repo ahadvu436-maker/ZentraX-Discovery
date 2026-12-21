@@ -37,8 +37,8 @@ class FakeClient:
 
     def get_public_access_block(self, Bucket):
         return {"PublicAccessBlockConfiguration": {
-            "BlockPublicAcls": True, "IgnorePublicAcls": True,
-            "BlockPublicPolicy": True, "RestrictPublicBuckets": True,
+            "BlockPublicAcls": False, "IgnorePublicAcls": False,
+            "BlockPublicPolicy": False, "RestrictPublicBuckets": False,
         }}
 
     def get_bucket_policy_status(self, Bucket):
@@ -158,7 +158,7 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     assert by_type["database_instance"]["observed"]["storage_encrypted"] is True
     assert by_type["storage_bucket"]["resource_id"] == "arn:aws:s3:::demo-bucket"
     assert by_type["storage_bucket"]["observed"]["publicly_accessible"] is True
-    assert by_type["storage_bucket"]["observed"]["blocks_public_access"] is True
+    assert by_type["storage_bucket"]["observed"]["blocks_public_access"] is False
     assert by_type["storage_bucket"]["observed"]["versioning"]["Status"] == "Enabled"
     assert by_type["virtual_network"]["observed"]["cidr_block"] == "10.0.0.0/16"
     assert by_type["network_subnet"]["observed"]["vpc_id"] == "vpc-demo"
