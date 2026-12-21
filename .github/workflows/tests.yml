@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main, 'enterprise-readiness/**', 'discovery/**']
+    branches: [main, 'enterprise-readiness/**']
   pull_request:
     branches: [main, 'enterprise-readiness/**', 'discovery/**']
 
