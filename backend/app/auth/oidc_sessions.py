@@ -268,7 +268,9 @@ def list_tenant_members(request: Request) -> dict[str, Any]:
 
 @router.put("/members/{user_id}/role")
 def _validate_role_change(actor_role: str, current_role: str | None, new_role: str) -> None:
-    """Prevent non-owners from changing an existing owner's privileges."""
+    """Allow only owners/admins to manage roles; reserve owner privileges for owners."""
+    if actor_role not in {Role.OWNER.value, Role.ADMIN.value}:
+        raise HTTPException(403, "Only an owner or admin may manage member roles")
     if new_role == Role.OWNER.value and actor_role != Role.OWNER.value:
         raise HTTPException(403, "Only an owner may assign the owner role")
     if current_role == Role.OWNER.value and actor_role != Role.OWNER.value:
