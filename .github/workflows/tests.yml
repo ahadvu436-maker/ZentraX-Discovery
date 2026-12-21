@@ -75,6 +75,7 @@ jobs:
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/005_audit_external_anchors.sql
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/006_tenant_memberships_rls.sql
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/007_demo_api_postgres_rls.sql
+          psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/008_runtime_operations.sql
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE zentrax_test TO zentrax_app"
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO zentrax_app"
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -c "GRANT SELECT ON tenants TO zentrax_app"
