@@ -93,7 +93,7 @@ class AwsDiscoveryCollector:
                         response = method(Bucket=name)
                         observed[output_key] = response.get(response_key) or {}
                         if operation == "get_bucket_policy_status":
-                            observed["publicly_accessible"] = (
+                            observed["policy_is_public"] = (
                                 response.get("PolicyStatus", {}).get("IsPublic") is True
                             )
                     except Exception as exc:
@@ -106,6 +106,8 @@ class AwsDiscoveryCollector:
                             "BlockPublicPolicy", "RestrictPublicBuckets",
                         )
                     )
+                if observed.get("policy_is_public") is True:
+                    observed["publicly_accessible"] = not observed.get("blocks_public_access", False)
                 assets.append({
                     "provider": "aws", "asset_type": "storage_bucket",
                     "resource_id": f"arn:aws:s3:::{name}", "name": name,
