@@ -8,5 +8,9 @@ scrape_configs:
   - job_name: zentrax-discovery-worker
     static_configs:
       - targets: ["worker:8001"]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 rule_files:
   - /etc/prometheus/alerts.yml
