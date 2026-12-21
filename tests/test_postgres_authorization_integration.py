@@ -371,8 +371,10 @@ def test_real_postgres_membership_deactivation_revokes_existing_sessions_atomica
         with psycopg.connect(ADMIN_DSN) as admin:
             admin.execute("INSERT INTO tenants(id,name) VALUES (%s,%s)", (tenant_id, "deactivation-test"))
             admin.execute(
-                "INSERT INTO users(id,email,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
-                (owner_id, owner_email, "Owner", member_id, member_email, "Member"),
+                """INSERT INTO users(id,email,display_name,identity_provider,identity_subject)
+                   VALUES (%s,%s,%s,%s,%s),(%s,%s,%s,%s,%s)""",
+                (owner_id, owner_email, "Owner", "https://idp.integration.invalid", "owner-sub",
+                 member_id, member_email, "Member", "https://idp.integration.invalid", "member-sub"),
             )
             admin.execute(
                 "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES (%s,%s,'owner'),(%s,%s,'viewer')",
@@ -406,6 +408,14 @@ def test_real_postgres_membership_deactivation_revokes_existing_sessions_atomica
                    WHERE s.token_hash=%s AND m.is_active=TRUE""",
                 (token_hash,),
             ).fetchone()[0] == 0
+
+        from database.postgres_memberships import PostgresTenantMembershipRepository
+        memberships = PostgresTenantMembershipRepository(dsn=DSN)
+        assert memberships.get_role(tenant_id=tenant_id, user_id=member_id) is None
+        assert memberships.get_role_for_identity(
+            tenant_id=tenant_id, issuer="https://idp.integration.invalid",
+            subject="member-sub",
+        ) is None
     finally:
         with psycopg.connect(ADMIN_DSN) as admin:
             admin.execute("DELETE FROM tenants WHERE id=%s", (tenant_id,))
