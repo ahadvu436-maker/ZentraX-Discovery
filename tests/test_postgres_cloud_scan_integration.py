@@ -44,12 +44,21 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
                     "evidence_source": "ci.fixture",
                 },
                 {
+                    "resource_id": "subnet-001",
+                    "asset_type": "network_subnet",
+                    "name": "private-subnet",
+                    "region": "us-east-1",
+                    "observed": {"vpc_id": "vpc-001"},
+                    "evidence_source": "ci.fixture",
+                },
+                {
                     "resource_id": "i-001",
                     "asset_type": "compute_instance",
                     "name": "public-instance",
                     "region": "us-east-1",
                     "observed": {
-                        "references": ["vpc-001"],
+                        "vpc_id": "vpc-001",
+                        "subnet_id": "subnet-001",
                         "publicly_accessible": True,
                     },
                     "evidence_source": "ci.fixture",
@@ -82,10 +91,10 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
         report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
         assert report is not None
         assert report["summary"] == {
-            "asset_count": 3, "dependency_count": 1, "finding_count": 5
+            "asset_count": 4, "dependency_count": 3, "finding_count": 5
         }
         assert report["status"] == "succeeded"
-        assert report["dependencies"][0]["relation"] == "depends_on"
+        assert {edge["relation"] for edge in report["dependencies"]} == {"network"}
         codes = {finding["code"] for finding in report["findings"]}
         assert "PUBLICLY_ACCESSIBLE_ASSET" in codes
         assert "BACKUP_ENCRYPTION_NOT_EVIDENCED" in codes
@@ -93,7 +102,8 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
         assert "BACKUP_RECOVERY_POINT_UNHEALTHY" in codes
 
         assert report["dependency_analysis"]["edges"]
-        assert report["dependency_analysis"]["edges"][0]["source"] == "i-001"
+        assert any(edge["source"] == "i-001" and edge["target"] == "subnet-001"
+                   for edge in report["dependency_analysis"]["edges"])
         assert report["backup_analysis"]["backup_asset_count"] == 1
         assert report["backup_analysis"]["restore_test_evidence"] == "not_provided"
         assert report["risk_analysis"]["finding_count"] >= 4
