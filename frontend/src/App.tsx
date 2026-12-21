@@ -138,8 +138,10 @@ export default function App() {
   async function refresh() {
     if (!apiKey) return;
     setLoading(true);
-    try { await loadScans(apiKey, apiBase); }
-    catch (error) { setNotice({ kind: "error", message: error instanceof Error ? error.message : "Refresh failed." }); }
+    try {
+      await loadScans(apiKey, apiBase);
+      if (scanId) await loadSelectedScan(scanId, apiKey, apiBase);
+    } catch (error) { setNotice({ kind: "error", message: error instanceof Error ? error.message : "Refresh failed." }); }
     finally { setLoading(false); }
   }
 
@@ -349,13 +351,13 @@ function ExportCard({ icon: Icon, title, text, onClick }: { icon: typeof FileBar
 }
 
 function AuditPanel({ connected, apiKey, apiBase }: { connected: boolean; apiKey: string; apiBase: string }) {
-  const [events, setEvents] = useState<Array<{ action: string; resource_id: string | null; created_at: string; details: Record<string, unknown> }>>([]);
+  const [events, setEvents] = useState<Array<{ action: string; resource_id: string | null; created_at: string; event_data: Record<string, unknown> }>>([]);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!connected || !apiKey) return;
     let cancelled = false;
-    request<typeof events>("/api/v1/audit", apiKey, {}, apiBase)
-      .then((rows) => { if (!cancelled) { setEvents(rows); setError(""); } })
+    request<{ events: typeof events }>("/api/v1/cloud-discovery/audit/events", apiKey, {}, apiBase)
+      .then((result) => { if (!cancelled) { setEvents(result.events ?? []); setError(""); } })
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Audit API unavailable."); });
     return () => { cancelled = true; };
   }, [connected, apiKey, apiBase]);
