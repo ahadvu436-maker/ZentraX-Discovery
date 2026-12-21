@@ -46,3 +46,24 @@ def test_oidc_configuration_rejects_non_https_endpoints(monkeypatch):
 def test_session_resolution_without_cookie_is_anonymous():
     request = Request({"type": "http", "headers": [], "method": "GET", "path": "/auth/oidc/session", "query_string": b"", "server": ("test", 443), "scheme": "https", "client": ("127.0.0.1", 1234)})
     assert oidc_sessions.resolve_session(request) is None
+
+
+@pytest.mark.parametrize(
+    ("actor", "current", "new", "allowed"),
+    [
+        ("owner", "owner", "admin", True),
+        ("owner", "admin", "owner", True),
+        ("admin", "analyst", "viewer", True),
+        ("admin", "owner", "admin", False),
+        ("admin", None, "owner", False),
+        ("analyst", "viewer", "admin", False),
+        ("viewer", "viewer", "analyst", False),
+    ],
+)
+def test_membership_role_change_requires_owner_for_owner_privileges(actor, current, new, allowed):
+    if allowed:
+        oidc_sessions._validate_role_change(actor, current, new)
+    else:
+        with pytest.raises(HTTPException) as error:
+            oidc_sessions._validate_role_change(actor, current, new)
+        assert error.value.status_code == 403
