@@ -28,6 +28,10 @@ jobs:
           pip install -r requirements-cloud.txt
       - name: Run automated tests
         run: pytest -q
+      - name: Validate Prometheus configuration and alert rules
+        run: |
+          docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v2.54.1 promtool check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v2.54.1 promtool check rules /etc/prometheus/alerts.yml
       - name: Run live ASI:One provider smoke test
         if: ${{ env.ASI_ONE_API_KEY != '' }}
         run: pytest -q tests/test_asi_live_provider.py
