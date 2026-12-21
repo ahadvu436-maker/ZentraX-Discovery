@@ -3,14 +3,17 @@
 ## OIDC MFA enforcement
 
 The OIDC callback rejects a login unless the trusted issuer's signed ID token
-contains an `amr` method in the accepted set (`mfa`, `otp`, `hwk`,
-`fido2`, `webauthn`) and a valid `auth_time`. The policy defaults to
-required; only an explicit `ZENTRAX_OIDC_REQUIRE_MFA=false` disables it.
-Configure the identity provider to require MFA and emit trustworthy signed
-`amr` and `auth_time` claims. A token claim is only as strong as the issuer
-policy and its configuration. Test enrollment, recovery, step-up, session
-revocation, deprovisioning and IdP outage in the actual provider tenant before
-customer use.
+contains the explicit `mfa` authentication-method reference and a recent
+`auth_time` (maximum age 300 seconds; no more than 60 seconds in the future).
+A password, OTP, hardware key, FIDO2 or WebAuthn method label alone is not
+accepted as proof that two independent factors were used. The application
+requests fresh authentication with `max_age=0`; the identity provider must
+actually enforce its MFA policy and truthfully issue the signed `mfa` claim.
+
+The policy defaults to required; only an explicit
+`ZENTRAX_OIDC_REQUIRE_MFA=false` disables it. Do not use that exception for
+enterprise production. Test enrollment, recovery, step-up, session revocation,
+deprovisioning and IdP outage in the actual provider tenant before customer use.
 
 ## Authorization audit
 
