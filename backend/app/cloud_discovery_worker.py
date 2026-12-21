@@ -8,7 +8,7 @@ import time
 from uuid import UUID
 
 from backend.app.cloud_scan_service import run_persisted_authorized_cloud_discovery
-from backend.app.postgres_authorization import PostgresCloudAuthorizationRepository
+from database.postgres_authorization import PostgresCloudAuthorizationRepository
 from backend.app.postgres_scan_repository import PostgresCloudScanRepository
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
 from backend.app.server_cloud_credentials import ServerSideCloudCredentialResolver
@@ -53,6 +53,8 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
             subscription_ids=tuple(scope.get("subscription_ids") or ()),
             project_ids=tuple(scope.get("project_ids") or ()),
         )
+        if jobs.is_cancelled(tenant_id=tenant_id, job_id=job["job_id"]):
+            return True
         if lease_lost.is_set() or not jobs.renew_lease(
             tenant_id=tenant_id, job_id=job["job_id"], worker_id=worker_id
         ):
