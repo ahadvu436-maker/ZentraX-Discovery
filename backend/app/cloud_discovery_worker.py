@@ -96,6 +96,10 @@ def main() -> None:
     if not tenant_id:
         raise SystemExit("ZENTRAX_WORKER_TENANT_ID is required; worker is tenant-scoped.")
     poll_seconds = max(1, int(os.getenv("ZENTRAX_WORKER_POLL_SECONDS", "5")))
+    metrics_port = int(os.getenv("ZENTRAX_WORKER_METRICS_PORT", "8001"))
+    if metrics_port > 0:
+        from prometheus_client import start_http_server
+        start_http_server(metrics_port, addr=os.getenv("ZENTRAX_WORKER_METRICS_BIND", "0.0.0.0"))
     while True:
         if not run_once(tenant_id=tenant_id):
             time.sleep(poll_seconds)
