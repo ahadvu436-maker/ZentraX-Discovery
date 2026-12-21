@@ -59,8 +59,10 @@ export default function App() {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [analysis, setAnalysis] = useState<Record<string, unknown> | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [scope, setScope] = useState("demo-account-001");
-  const [authorization, setAuthorization] = useState("INTERNAL-DEMO-APPROVAL-001");
+  const [scope, setScope] = useState("us-east-1");
+  const [grantId, setGrantId] = useState("");
+  const [cloudProvider, setCloudProvider] = useState<"aws" | "azure" | "gcp">("aws");
+  const [accountId, setAccountId] = useState("");
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -73,7 +75,8 @@ export default function App() {
   ), [assets, query]);
 
   const loadScans = useCallback(async (key: string, base: string) => {
-    const rows = await request<Scan[]>("/api/v1/scans", key, {}, base);
+    const result = await request<{ scans: Scan[] }>("/api/v1/cloud-discovery/scans", key, {}, base);
+    const rows = result.scans ?? [];
     setScans(rows);
     if (rows.length) setScanId((current) => rows.some((item) => item.scan_id === current) ? current : rows[0].scan_id);
     else { setScanId(""); setAssets([]); setFindings([]); setAnalysis(null); }
@@ -83,12 +86,20 @@ export default function App() {
     if (!id || !key) return;
     setLoading(true);
     try {
-      const [assetRows, findingRows] = await Promise.all([
-        request<Asset[]>(`/api/v1/scans/${encodeURIComponent(id)}/assets`, key, {}, base),
-        request<Finding[]>(`/api/v1/scans/${encodeURIComponent(id)}/findings`, key, {}, base)
-      ]);
-      setAssets(assetRows);
-      setFindings(findingRows);
+      const scan = await request<{
+        assets: Array<{ id: string; name: string; asset_type: string; provider: string; region: string | null; evidence: Record<string, unknown> }>;
+        findings: Array<{ id: string; severity: string; code: string; message: string; evidence: Record<string, unknown> }>;
+      }>(`/api/v1/cloud-discovery/scans/${encodeURIComponent(id)}`, key, {}, base);
+      setAssets(scan.assets.map((asset) => ({
+        id: asset.id, name: asset.name, type: asset.asset_type,
+        provider: asset.provider, region: asset.region,
+        criticality: "unknown", metadata: asset.evidence ?? {}
+      })));
+      setFindings(scan.findings.map((finding) => ({
+        id: finding.id, severity: finding.severity, title: finding.code,
+        description: finding.message, evidence: finding.evidence ?? {},
+        recommendation: ""
+      })));
       setNotice(null);
     } catch (error) {
       setNotice({ kind: "error", message: error instanceof Error ? error.message : "Unable to load assessment." });
@@ -123,23 +134,29 @@ export default function App() {
     finally { setLoading(false); }
   }
 
-  async function createDemoScan(event: React.FormEvent) {
+  async function createCloudScan(event: React.FormEvent) {
     event.preventDefault();
     setCreating(true);
     try {
-      const result = await request<{ scan_id: string; notice: string }>("/api/v1/scans", apiKey, {
-        method: "POST",
-        body: JSON.stringify({
-          authorization_reference: authorization,
-          scope: scope.split(",").map((item) => item.trim()).filter(Boolean),
-          provider: "demo"
-        })
-      }, apiBase);
+      const values = scope.split(",").map((item) => item.trim()).filter(Boolean);
+      const result = await request<{ scan_id: string; job_id: string; status: string; notice: string }>(
+        "/api/v1/cloud-discovery", apiKey, {
+          method: "POST",
+          body: JSON.stringify({
+            grant_id: grantId.trim(),
+            provider: cloudProvider,
+            account_id: cloudProvider === "aws" ? accountId.trim() : null,
+            regions: cloudProvider === "aws" ? values : [],
+            subscription_ids: cloudProvider === "azure" ? values : [],
+            project_ids: cloudProvider === "gcp" ? values : []
+          })
+        }, apiBase
+      );
       await loadScans(apiKey, apiBase);
       setScanId(result.scan_id);
-      setNotice({ kind: "info", message: result.notice });
+      setNotice({ kind: "success", message: `Cloud discovery queued (${result.job_id}). Refresh to follow job and scan status.` });
     } catch (error) {
-      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not create assessment." });
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not queue cloud discovery." });
     } finally { setCreating(false); }
   }
 
@@ -148,7 +165,7 @@ export default function App() {
     setLoading(true);
     try {
       const result = await request<Record<string, unknown>>(
-        `/api/v1/scans/${encodeURIComponent(scanId)}/analysis/${kind}`, apiKey, {}, apiBase
+        `/api/v1/cloud-discovery/scans/${encodeURIComponent(scanId)}/analysis/${kind}`, apiKey, {}, apiBase
       );
       setAnalysis(result);
       setNotice(null);
@@ -233,7 +250,7 @@ export default function App() {
             <div className="connection-foot"><LockKeyhole size={13} /> Never paste cloud provider credentials here. Use approved server-side secret management.</div>
           </section>}
 
-          {connected && <div className="environment-banner"><div><span className="demo-tag">DEMO PROVIDER</span><b>Connected to the current API</b><span>Current scan creation returns synthetic inventory; no customer cloud account is contacted.</span></div><span className="environment-detail"><ShieldCheck size={15} /> Tenant-authenticated</span></div>}
+          {connected && <div className="environment-banner"><div><span className="demo-tag">CLOUD DISCOVERY</span><b>Tenant-authenticated cloud workspace</b><span>Scans use pre-approved provider grants and server-side credentials. No provider credentials are entered in this browser.</span></div><span className="environment-detail"><ShieldCheck size={15} /> Tenant-authenticated</span></div>}
 
           {section === "overview" && <>
             <div className="metric-grid">
@@ -245,8 +262,8 @@ export default function App() {
             <div className="section-grid">
               <section className="panel panel-main"><PanelHeader title="Assessment inventory" subtitle="Recent tenant scans" action={<button className="inline-action" onClick={() => setSection("infrastructure")}>View inventory <ArrowRight size={14} /></button>} />
                 {!connected ? <EmptyState title="Connect your API to begin" text="Assessment data will appear here after a successful tenant API connection." /> :
-                  scans.length === 0 ? <EmptyState title="No assessments yet" text="Create a demo assessment to verify the current API workflow." /> :
-                    <div className="scan-list">{scans.slice(0, 5).map((scan) => <button className={`scan-row ${scan.scan_id === scanId ? "selected" : ""}`} key={scan.scan_id} onClick={() => setScanId(scan.scan_id)}><div className="scan-icon"><Database size={17} /></div><div className="scan-info"><b>{scan.scope.join(", ") || "Unspecified scope"}</b><small>{formatDate(scan.created_at)}</small></div><span className="scan-status"><span className="status-dot" />{scan.status}</span><ArrowRight size={15} /></button>)}</div>}
+                  scans.length === 0 ? <EmptyState title="No cloud scans yet" text="Create an authorized AWS, Azure or GCP scan after a grant has been provisioned." /> :
+                    <div className="scan-list">{scans.slice(0, 5).map((scan) => <button className={`scan-row ${scan.scan_id === scanId ? "selected" : ""}`} key={scan.scan_id} onClick={() => setScanId(scan.scan_id)}><div className="scan-icon"><Database size={17} /></div><div className="scan-info"><b>{typeof scan.scope === "string" ? scan.scope : JSON.stringify(scan.scope)}</b><small>{formatDate(scan.created_at)}</small></div><span className="scan-status"><span className="status-dot" />{scan.status}</span><ArrowRight size={15} /></button>)}</div>}
               </section>
               <section className="panel"><PanelHeader title="Risk signal" subtitle="Finding severity distribution" />
                 {!connected || findings.length === 0 ? <EmptyState title="No findings loaded" text="Select an assessment with findings to view its severity profile." /> :
@@ -275,7 +292,7 @@ export default function App() {
           {section === "audit" && <AuditPanel connected={connected} apiKey={apiKey} apiBase={apiBase} />}
           {(section === "exposure" || section === "history") && <section className="panel roadmap-panel"><div className="roadmap-icon"><Sparkles size={22} /></div><span className="coming-tag">NOT CONNECTED</span><h2>{page.title} is not available yet</h2><p>The current backend does not expose a live data source for this module. This screen intentionally does not invent exposure records or historical events.</p><div className="roadmap-note"><ShieldCheck size={16} /> This module will be enabled only after an authorized evidence source and its API are implemented and tested.</div></section>}
 
-          {connected && <section className="create-panel"><div><div className="eyebrow">DEVELOPMENT WORKFLOW</div><h3>Create a demo assessment</h3><p>This endpoint creates synthetic records only. It does not connect to a cloud account.</p></div><form onSubmit={createDemoScan}><label>Authorization reference<input value={authorization} onChange={(e) => setAuthorization(e.target.value)} required minLength={3} maxLength={200} /></label><label>Demo scope IDs<input value={scope} onChange={(e) => setScope(e.target.value)} placeholder="demo-account-001" required /></label><button className="primary-button" disabled={creating}>{creating ? "Creating…" : "Create demo scan"} <ArrowRight size={15} /></button></form></section>}
+          {connected && <section className="create-panel"><div><div className="eyebrow">AUTHORIZED CLOUD WORKFLOW</div><h3>Start infrastructure discovery</h3><p>Requires an active customer-approved grant and a server-side credential binding. The scan is read-only.</p></div><form onSubmit={createCloudScan}><label>Authorization grant ID<input value={grantId} onChange={(e) => setGrantId(e.target.value)} placeholder="Provisioned grant identifier" required minLength={1} maxLength={200} /></label><label>Cloud provider<select value={cloudProvider} onChange={(e) => setCloudProvider(e.target.value as "aws" | "azure" | "gcp")}><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option></select></label>{cloudProvider === "aws" && <label>12-digit AWS account ID<input value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="123456789012" inputMode="numeric" pattern="[0-9]{12}" required /></label>}<label>{cloudProvider === "aws" ? "Approved AWS regions (comma-separated)" : cloudProvider === "azure" ? "Approved Azure subscription IDs (comma-separated)" : "Approved GCP project IDs (comma-separated)"}<input value={scope} onChange={(e) => setScope(e.target.value)} placeholder={cloudProvider === "aws" ? "us-east-1,us-west-2" : cloudProvider === "azure" ? "subscription-id" : "project-id"} required /></label><button className="primary-button" disabled={creating || !grantId.trim()}>{creating ? "Queueing…" : "Queue authorized scan"} <ArrowRight size={15} /></button></form></section>}
           <footer className="page-footer"><span>© ZentraX Discovery</span><span><Shield size={13} /> Evidence-led · Read-only · Early development</span></footer>
         </div>
       </main>
