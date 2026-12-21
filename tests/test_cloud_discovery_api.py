@@ -42,3 +42,17 @@ def test_main_api_registers_async_cloud_discovery_job_routes():
     assert "get" in paths["/api/v1/cloud-discovery/audit/verify"]
     assert "get" in paths["/api/v1/cloud-discovery/audit/anchors"]
     assert "get" in paths["/api/v1/cloud-discovery/audit/anchors/verify"]
+
+
+def test_main_api_registers_persisted_cloud_analysis_and_report_routes():
+    from backend.app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/analysis/dependencies"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/analysis/backup"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/analysis/risks"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/report"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/report.csv"]
+    assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/report.pdf"]
