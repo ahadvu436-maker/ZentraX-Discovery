@@ -30,7 +30,7 @@ The legacy `/api/v1/scans` demo workflow uses synthetic data. It must not be des
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements-cloud.txt
+pip install -r requirements-dev.txt
 uvicorn backend.app.main:app --reload
 pytest -q
 ```
