@@ -60,9 +60,9 @@ def analyze_risks(assets: Iterable[dict[str, Any]], dependency_map: dict[str, An
         if public_ingress:
             admin_ports = {22, 3389, 5985, 5986}
             admin_exposed = any(
-                item["protocol"] in {"-1", "all", "tcp", "6", "udp", "17"}
+                item["protocol"] in {"-1", "all", "*", "tcp", "6", "udp", "17"}
                 and (
-                    item["protocol"] in {"-1", "all"}
+                    item["protocol"] in {"-1", "all", "*"}
                     or (
                         item["from_port"] is None and item["to_port"] is None
                     )
