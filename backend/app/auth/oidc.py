@@ -146,3 +146,27 @@ def verify_oidc_id_token(
         if not isinstance(actual_nonce, str) or not hmac.compare_digest(actual_nonce, nonce):
             raise OIDCValidationError("OIDC nonce mismatch")
     return claims
+
+def enforce_mfa_claims(
+    claims: dict[str, Any],
+    *,
+    required: bool = True,
+    accepted_amr: tuple[str, ...] = ("mfa", "otp", "hwk", "fido2", "webauthn"),
+) -> None:
+    """Require an IdP-attested MFA method before issuing an application session.
+
+    OIDC 'amr' is an identity-provider assertion, not a local MFA ceremony.
+    Deployments must configure the IdP to emit trustworthy MFA evidence.
+    """
+    if not required:
+        return
+    if not isinstance(claims, dict):
+        raise OIDCValidationError("MFA evidence is missing")
+    amr = claims.get("amr")
+    if not isinstance(amr, list) or not all(isinstance(item, str) for item in amr):
+        raise OIDCValidationError("MFA evidence is missing or malformed")
+    if not any(item.lower() in accepted_amr for item in amr):
+        raise OIDCValidationError("A verified MFA authentication method is required")
+    auth_time = claims.get("auth_time")
+    if isinstance(auth_time, bool) or not isinstance(auth_time, int) or auth_time <= 0:
+        raise OIDCValidationError("MFA authentication time is missing or invalid")
