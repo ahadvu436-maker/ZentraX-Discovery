@@ -74,12 +74,44 @@ class AwsDiscoveryCollector:
             s3 = self.session.client("s3")
             for bucket in s3.list_buckets().get("Buckets", []):
                 name = bucket.get("Name", "")
+                observed: dict[str, Any] = {
+                    "creation_date": str(bucket.get("CreationDate", "")),
+                }
+                # Bucket-level reads provide evidence for exposure and resilience.
+                # Individual permission failures are recorded without dropping the
+                # bucket inventory or implying that the setting is safe.
+                for operation, output_key, response_key in (
+                    ("get_public_access_block", "public_access_block", "PublicAccessBlockConfiguration"),
+                    ("get_bucket_policy_status", "policy_status", "PolicyStatus"),
+                    ("get_bucket_encryption", "encryption_configuration", "ServerSideEncryptionConfiguration"),
+                    ("get_bucket_versioning", "versioning", "VersioningConfiguration"),
+                ):
+                    method = getattr(s3, operation, None)
+                    if not callable(method):
+                        continue
+                    try:
+                        response = method(Bucket=name)
+                        observed[output_key] = response.get(response_key) or {}
+                        if operation == "get_bucket_policy_status":
+                            observed["publicly_accessible"] = (
+                                response.get("PolicyStatus", {}).get("IsPublic") is True
+                            )
+                    except Exception as exc:
+                        observed.setdefault("collection_errors", {})[operation] = type(exc).__name__
+                access_block = observed.get("public_access_block")
+                if isinstance(access_block, dict):
+                    observed["blocks_public_access"] = all(
+                        access_block.get(flag) is True for flag in (
+                            "BlockPublicAcls", "IgnorePublicAcls",
+                            "BlockPublicPolicy", "RestrictPublicBuckets",
+                        )
+                    )
                 assets.append({
                     "provider": "aws", "asset_type": "storage_bucket",
                     "resource_id": f"arn:aws:s3:::{name}", "name": name,
                     "region": "global-or-unresolved",
-                    "observed": {"creation_date": str(bucket.get("CreationDate", ""))},
-                    "evidence_source": "s3.list_buckets",
+                    "observed": observed,
+                    "evidence_source": "s3.list_buckets+bucket_configuration",
                 })
         except Exception as exc:
             errors.append({"service": "s3", "region": "global", "error": type(exc).__name__})
@@ -243,6 +275,24 @@ class AwsDiscoveryCollector:
         for page in client.get_paginator("list_backup_plans").paginate():
             for plan in page.get("BackupPlansList", []):
                 plan_id = plan.get("BackupPlanId", "")
+                backup_plan_rules: list[dict[str, Any]] = []
+                plan_detail_error = None
+                get_backup_plan = getattr(client, "get_backup_plan", None)
+                if callable(get_backup_plan):
+                    try:
+                        detail = get_backup_plan(BackupPlanId=plan_id).get("BackupPlan", {})
+                        for rule in detail.get("Rules", []) or []:
+                            if isinstance(rule, dict):
+                                backup_plan_rules.append({
+                                    "rule_name": rule.get("RuleName"),
+                                    "schedule_expression": rule.get("ScheduleExpression"),
+                                    "target_backup_vault_name": rule.get("TargetBackupVaultName"),
+                                    "start_window_minutes": rule.get("StartWindowMinutes"),
+                                    "completion_window_minutes": rule.get("CompletionWindowMinutes"),
+                                    "lifecycle": rule.get("Lifecycle"),
+                                })
+                    except Exception as exc:
+                        plan_detail_error = type(exc).__name__
                 assets.append({
                     "provider": "aws", "asset_type": "backup_plan",
                     "resource_id": plan.get("BackupPlanArn", plan_id),
@@ -251,8 +301,10 @@ class AwsDiscoveryCollector:
                         "creation_date": str(plan.get("CreationDate", "")),
                         "last_execution_date": str(plan.get("LastExecutionDate", "")),
                         "backup_plan_id": plan_id,
+                        "backup_plan_rules": backup_plan_rules,
+                        "plan_detail_error": plan_detail_error,
                     },
-                    "evidence_source": "backup.list_backup_plans",
+                    "evidence_source": "backup.list_backup_plans+get_backup_plan",
                 })
         vault_names: list[str] = []
         for page in client.get_paginator("list_backup_vaults").paginate():
