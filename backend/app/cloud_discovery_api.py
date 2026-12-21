@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from contextvars import ContextVar
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
