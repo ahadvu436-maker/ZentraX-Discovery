@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import csv
 import io
+import html
 import os
 import sqlite3
 import uuid
@@ -363,6 +364,14 @@ def export_report_csv(scan_id: str, tenant_id: str = Depends(tenant), _: None = 
     return Response(content=buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.csv"'})
 
 
+def _pdf_safe_text(value: Any, *, limit: int = 500) -> str:
+    """Bound and XML-escape untrusted values before passing them to ReportLab Paragraph."""
+    text = str(value)
+    if limit < 1:
+        raise ValueError("PDF text limit must be positive")
+    return html.escape(text[:limit], quote=False)
+
+
 @app.get("/api/v1/scans/{scan_id}/report.pdf")
 def export_report_pdf(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> Response:
     from reportlab.lib import colors
@@ -375,20 +384,28 @@ def export_report_pdf(scan_id: str, tenant_id: str = Depends(tenant), _: None = 
     styles = getSampleStyleSheet()
     story = [Paragraph("ZentraX Discovery Assessment", styles["Title"]), Spacer(1, 12)]
     summary = report["summary"]
-    story.append(Paragraph(f"Scan: {scan_id}", styles["Heading2"]))
-    story.append(Paragraph(f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}", styles["BodyText"]))
+    story.append(Paragraph(f"Scan: {_pdf_safe_text(scan_id, limit=128)}", styles["Heading2"]))
+    story.append(Paragraph(
+        f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}",
+        styles["BodyText"],
+    ))
     story.append(Spacer(1, 12))
-    story.append(Paragraph("Findings", styles["Heading2"]))
+    story.append(Paragraph("Findings (first 500)", styles["Heading2"]))
     rows = [["Severity", "Finding", "Evidence"]]
-    for finding in report["findings"]:
-        rows.append([finding["severity"], finding["title"], json.dumps(finding["evidence"], sort_keys=True)[:500]])
+    for finding in report["findings"][:500]:
+        evidence = json.dumps(finding["evidence"], sort_keys=True, ensure_ascii=True)
+        rows.append([
+            _pdf_safe_text(finding["severity"], limit=32),
+            _pdf_safe_text(finding["title"], limit=240),
+            _pdf_safe_text(evidence, limit=500),
+        ])
     table = Table(rows, repeatRows=1, colWidths=[65, 175, 260])
     table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.4, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("FONTSIZE", (0, 0), (-1, -1), 8)]))
     story.append(table)
     story.append(Spacer(1, 12))
     story.append(Paragraph("Limitations", styles["Heading2"]))
-    for limitation in report["limitations"]:
-        story.append(Paragraph(f"• {limitation}", styles["BodyText"]))
+    for limitation in report["limitations"][:50]:
+        story.append(Paragraph(_pdf_safe_text(limitation, limit=500), styles["BodyText"]))
     story.append(Paragraph("This report is evidence from a read-only discovery scan, not a security certification or proof of successful recovery.", styles["Italic"]))
     SimpleDocTemplate(output, pagesize=letter, title="ZentraX Discovery Assessment").build(story)
     return Response(content=output.getvalue(), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'})
