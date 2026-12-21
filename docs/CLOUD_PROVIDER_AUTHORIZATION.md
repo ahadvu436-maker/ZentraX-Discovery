@@ -48,7 +48,7 @@ The example identifiers are not real credentials. Replace them with customer-spe
 
 - Customer creates a dedicated IAM role with trust restricted to the ZentraX workload principal and a unique external ID.
 - Store the external ID as a Secrets Manager secret; store only its ARN in the binding.
-- Grant only the read actions used by the collector: EC2 describe operations, RDS `DescribeDBInstances`, S3 `ListAllMyBuckets` and bucket configuration reads (`GetBucketPublicAccessBlock`, `GetBucketPolicyStatus`, `GetBucketAcl`, `GetEncryptionConfiguration`, `GetBucketVersioning`), and AWS Backup list/get operations (`ListBackupPlans`, `GetBackupPlan`, `ListBackupVaults`, `ListRecoveryPointsByBackupVault`).
+- Grant only the read actions used by the collector: EC2 describe operations, RDS `DescribeDBInstances`, S3 `ListAllMyBuckets` and bucket configuration reads (`GetBucketPublicAccessBlock`, `GetBucketPolicyStatus`, `GetBucketAcl`, `GetBucketLocation`, `GetEncryptionConfiguration`, `GetBucketVersioning`), and AWS Backup list/get operations (`ListBackupPlans`, `GetBackupPlan`, `ListBackupVaults`, `ListRecoveryPointsByBackupVault`).
 - The worker calls STS `AssumeRole` and checks `GetCallerIdentity` against the approved 12-digit account ID.
 - Approve exact AWS regions. S3 bucket listing is account-wide and is explicitly documented as such.
 
