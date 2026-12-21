@@ -135,6 +135,25 @@ def get_cloud_discovery_job(
     return job
 
 
+@router.post("/api/v1/cloud-discovery/jobs/{job_id}/cancel")
+def cancel_cloud_discovery_job(
+    job_id: str,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    try:
+        cancelled = PostgresCloudJobRepository().cancel(
+            tenant_id=tenant_id, job_id=job_id,
+            actor_reference="tenant-api-request",
+        )
+    except (PostgresCloudJobStoreError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Durable cloud-discovery queue is unavailable") from exc
+    if not cancelled:
+        raise HTTPException(status_code=409, detail="Job is not queued or running")
+    return {"job_id": job_id, "status": "cancelled"}
+
+
 @router.get("/api/v1/cloud-discovery/audit/events")
 def list_cloud_discovery_audit_events(
     limit: int = 100,
