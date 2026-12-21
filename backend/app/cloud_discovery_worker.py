@@ -74,6 +74,25 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
     started = time.monotonic()
     outcome = "failed"
     try:
+        existing_scan = PostgresCloudScanRepository().get_scan(
+            tenant_id=tenant_id, scan_id=job["scan_id"]
+        )
+        if existing_scan and existing_scan.get("status") in {"succeeded", "partial"}:
+            recovered_status = existing_scan["status"]
+            jobs.complete(
+                tenant_id=tenant_id, job_id=job["job_id"],
+                scan_id=job["scan_id"], status=recovered_status, worker_id=worker_id,
+            )
+            outcome = recovered_status
+            logger.info(
+                "cloud_discovery_job_completion_recovered",
+                extra={
+                    "tenant_id": tenant_id, "job_id": job["job_id"],
+                    "scan_id": job["scan_id"], "status": recovered_status,
+                },
+            )
+            return True
+
         scope = job["scope"]
         result = run_persisted_authorized_cloud_discovery(
             tenant_id=tenant_id,
