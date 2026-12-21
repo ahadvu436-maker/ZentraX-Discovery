@@ -25,12 +25,14 @@ services:
       ZENTRAX_DB_POOL_MIN: ${ZENTRAX_DB_POOL_MIN:-1}
       ZENTRAX_DB_POOL_MAX: ${ZENTRAX_WORKER_DB_POOL_MAX:-5}
       ZENTRAX_WORKER_POLL_SECONDS: ${ZENTRAX_WORKER_POLL_SECONDS:-5}
+      ZENTRAX_WORKER_TENANT_IDS: ${ZENTRAX_WORKER_TENANT_IDS:-}
+      ZENTRAX_WORKER_TENANT_ID: ${ZENTRAX_WORKER_TENANT_ID:-}
       ZENTRAX_WORKER_METRICS_PORT: 8001
       ZENTRAX_WORKER_METRICS_BIND: 0.0.0.0
     expose:
       - "8001"
     healthcheck:
-      test: ["CMD", "python", "-c", "import os,sys; sys.exit(0 if os.getenv('ZENTRAX_WORKER_TENANT_ID') else 1)"]
+      test: ["CMD", "python", "-c", "import os,sys; sys.exit(0 if (os.getenv('ZENTRAX_WORKER_TENANT_IDS') or os.getenv('ZENTRAX_WORKER_TENANT_ID')) else 1)"]
       interval: 30s
       timeout: 5s
       retries: 3
