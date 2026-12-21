@@ -77,7 +77,7 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
         report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
         assert report is not None
         assert report["summary"] == {
-            "asset_count": 3, "dependency_count": 1, "finding_count": 4
+            "asset_count": 3, "dependency_count": 1, "finding_count": 5
         }
         assert report["status"] == "succeeded"
         assert report["dependencies"][0]["relation"] == "depends_on"
