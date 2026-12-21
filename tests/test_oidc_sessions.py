@@ -154,3 +154,26 @@ def test_oidc_json_fetch_rejects_unsafe_provider_urls_before_network(monkeypatch
     with pytest.raises(HTTPException) as error:
         oidc_sessions._https_json(url)
     assert error.value.status_code == 502
+
+
+@pytest.mark.parametrize(
+    ("actor", "target", "active", "owners", "expected"),
+    [
+        ("owner", "viewer", False, 1, None),
+        ("admin", "viewer", False, 2, None),
+        ("analyst", "viewer", False, 2, 403),
+        ("viewer", "viewer", True, 2, 403),
+        ("admin", "owner", False, 2, 403),
+        ("owner", "owner", False, 1, 409),
+        ("owner", "owner", False, 2, None),
+    ],
+)
+def test_membership_status_change_authorization_and_last_owner_guard(
+    actor, target, active, owners, expected
+):
+    if expected is None:
+        oidc_sessions._validate_member_deactivation(actor, target, active, owners)
+    else:
+        with pytest.raises(HTTPException) as error:
+            oidc_sessions._validate_member_deactivation(actor, target, active, owners)
+        assert error.value.status_code == expected
