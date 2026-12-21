@@ -17,7 +17,8 @@ superuser. The worker is tenant-scoped; deploy one worker service per tenant
 until a reviewed multi-tenant scheduler is implemented.
 
 Apply all migrations in order using the migration role, including
-`database/migrations/008_runtime_operations.sql`.
+`database/migrations/008_runtime_operations.sql` and
+`database/migrations/009_cloud_scan_analysis.sql`.
 
 ## Run API and worker
 
