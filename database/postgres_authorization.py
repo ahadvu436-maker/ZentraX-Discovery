@@ -192,7 +192,7 @@ class PostgresCloudAuthorizationRepository:
                     UPDATE cloud_authorization_grants
                     SET revoked_at = now()
                     WHERE tenant_id = %s AND grant_id = %s AND revoked_at IS NULL
-                    RETURNING grant_id
+                    RETURNING grant_id, authorization_reference
                     """,
                     (tenant_id, grant_id),
                 )
@@ -203,7 +203,7 @@ class PostgresCloudAuthorizationRepository:
                         action="cloud_authorization.grant_revoked",
                         resource_type="cloud_authorization_grant",
                         resource_id=grant_id,
-                        authorization_reference=None,
+                        authorization_reference=row[1],
                         event_data={},
                     )
                 return row is not None
