@@ -223,7 +223,7 @@ def callback(code: str, state: str, request: Request) -> Response:
         membership = connection.execute(
             """SELECT u.id, m.role FROM users u
                JOIN tenant_memberships m ON m.user_id=u.id
-               WHERE m.tenant_id=%s AND u.identity_provider=%s AND u.identity_subject=%s""",
+               WHERE m.tenant_id=%s AND m.is_active=TRUE AND u.identity_provider=%s AND u.identity_subject=%s""",
             (tenant_id, cfg["ZENTRAX_OIDC_ISSUER"], subject),
         ).fetchone()
         if not membership:
@@ -268,7 +268,7 @@ def session_info(request: Request) -> dict[str, Any]:
             """SELECT u.id::text, m.role, s.expires_at
                FROM auth_sessions s JOIN users u ON u.id=s.user_id
                JOIN tenant_memberships m ON m.user_id=u.id AND m.tenant_id=s.tenant_id
-               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now()""",
+               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now() AND m.is_active=TRUE""",
             (_hash(raw), tenant_id),
         ).fetchone()
     if not row:
@@ -315,7 +315,7 @@ def resolve_session(request: Request) -> dict[str, str] | None:
             """SELECT u.id::text, m.role FROM auth_sessions s
                JOIN users u ON u.id=s.user_id
                JOIN tenant_memberships m ON m.user_id=u.id AND m.tenant_id=s.tenant_id
-               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now()""",
+               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now() AND m.is_active=TRUE""",
             (_hash(raw), tenant_id),
         ).fetchone()
     if not row:
@@ -325,6 +325,20 @@ def resolve_session(request: Request) -> dict[str, str] | None:
 
 class MembershipRoleUpdate(BaseModel):
     role: Role
+
+
+class MembershipStatusUpdate(BaseModel):
+    is_active: bool
+
+
+def _validate_member_deactivation(actor_role: str, target_role: str, is_active: bool,
+                                  active_owner_count: int) -> None:
+    if actor_role not in {Role.OWNER.value, Role.ADMIN.value}:
+        raise HTTPException(403, "Only an owner or admin may manage member status")
+    if target_role == Role.OWNER.value and actor_role != Role.OWNER.value:
+        raise HTTPException(403, "Only an owner may manage another owner's status")
+    if not is_active and target_role == Role.OWNER.value and active_owner_count <= 1:
+        raise HTTPException(409, "The tenant must retain at least one active owner")
 
 
 def _require_session_identity(request: Request, permission: Permission) -> tuple[str, dict[str, str]]:
@@ -344,17 +358,16 @@ def list_tenant_members(request: Request) -> dict[str, Any]:
     with pooled_connection() as connection:
         _tenant_context(connection, tenant_id)
         rows = connection.execute(
-            """SELECT m.user_id::text, m.role
+            """SELECT m.user_id::text, m.role, m.is_active
                FROM tenant_memberships m
                WHERE m.tenant_id=%s ORDER BY m.user_id""", (tenant_id,)
         ).fetchall()
     return {"members": [
-        {"user_id": row[0], "role": row[1]}
+        {"user_id": row[0], "role": row[1], "is_active": row[2]}
         for row in rows
     ]}
 
 
-@router.put("/members/{user_id}/role")
 def _validate_role_change(actor_role: str, current_role: str | None, new_role: str) -> None:
     """Allow only owners/admins to manage roles; reserve owner privileges for owners."""
     if actor_role not in {Role.OWNER.value, Role.ADMIN.value}:
@@ -365,6 +378,7 @@ def _validate_role_change(actor_role: str, current_role: str | None, new_role: s
         raise HTTPException(403, "Only an owner may change an owner's role")
 
 
+@router.put("/members/{user_id}/role")
 def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Request) -> dict[str, str]:
     cfg = _config()
     _require_same_origin(request, cfg)
@@ -405,3 +419,41 @@ def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Req
             },
         )
     return {"tenant_id": tenant_id, "user_id": target_user_id, "role": payload.role.value}
+
+
+
+@router.put("/members/{user_id}/status")
+def update_member_status(user_id: str, payload: MembershipStatusUpdate,
+                         request: Request) -> dict[str, Any]:
+    cfg = _config()
+    _require_same_origin(request, cfg)
+    tenant_id, actor = _require_session_identity(request, Permission.MEMBER_MANAGE)
+    try:
+        target_user_id = str(UUID(user_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(422, "User ID must be a UUID") from exc
+    with pooled_connection() as connection:
+        _tenant_context(connection, tenant_id)
+        current = connection.execute(
+            "SELECT role, is_active FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s",
+            (tenant_id, target_user_id),
+        ).fetchone()
+        if not current:
+            raise HTTPException(404, "Tenant membership does not exist")
+        active_owners = connection.execute(
+            "SELECT count(*) FROM tenant_memberships WHERE tenant_id=%s AND role='owner' AND is_active=TRUE",
+            (tenant_id,),
+        ).fetchone()[0]
+        _validate_member_deactivation(actor["role"], current[0], payload.is_active, active_owners)
+        cursor = connection.execute(
+            "SELECT set_tenant_membership_active(%s, %s, %s)",
+            (tenant_id, target_user_id, payload.is_active),
+        )
+        append_audit_event(
+            cursor, tenant_id=tenant_id, actor_user_id=actor["user_id"],
+            action="identity.membership_activated" if payload.is_active else "identity.membership_deactivated",
+            resource_type="tenant_membership", resource_id=target_user_id,
+            authorization_reference=None,
+            event_data={"previous_active": current[1], "is_active": payload.is_active},
+        )
+    return {"tenant_id": tenant_id, "user_id": target_user_id, "is_active": payload.is_active}

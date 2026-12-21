@@ -91,6 +91,7 @@ jobs:
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/010_oidc_sessions.sql
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/011_persisted_service_assessments.sql
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/012_oidc_browser_binding.sql
+          psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -f database/migrations/013_membership_deactivation.sql
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE zentrax_test TO zentrax_app"
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO zentrax_app"
           psql "$POSTGRES_ADMIN_DSN" -v ON_ERROR_STOP=1 -c "GRANT SELECT ON tenants TO zentrax_app"

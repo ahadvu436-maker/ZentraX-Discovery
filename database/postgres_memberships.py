@@ -60,7 +60,7 @@ class PostgresTenantMembershipRepository:
                 )
                 cursor.execute(
                     """SELECT role FROM tenant_memberships
-                    WHERE tenant_id = %s AND user_id = %s""",
+                    WHERE tenant_id = %s AND user_id = %s AND is_active = TRUE""",
                     (tenant_id, user_id),
                 )
                 row = cursor.fetchone()
@@ -107,7 +107,8 @@ class PostgresTenantMembershipRepository:
                     JOIN users AS u ON u.id = m.user_id
                     WHERE m.tenant_id = %s
                       AND u.identity_provider = %s
-                      AND u.identity_subject = %s""",
+                      AND u.identity_subject = %s
+                      AND m.is_active = TRUE""",
                     (tenant_id, issuer, subject),
                 )
                 row = cursor.fetchone()
