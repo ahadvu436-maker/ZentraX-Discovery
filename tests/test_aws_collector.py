@@ -35,6 +35,29 @@ class FakeClient:
             raise self.error
         return {"Buckets": self.buckets}
 
+    def get_public_access_block(self, Bucket):
+        return {"PublicAccessBlockConfiguration": {
+            "BlockPublicAcls": True, "IgnorePublicAcls": True,
+            "BlockPublicPolicy": True, "RestrictPublicBuckets": True,
+        }}
+
+    def get_bucket_policy_status(self, Bucket):
+        return {"PolicyStatus": {"IsPublic": True}}
+
+    def get_bucket_encryption(self, Bucket):
+        return {"ServerSideEncryptionConfiguration": {
+            "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]
+        }}
+
+    def get_bucket_versioning(self, Bucket):
+        return {"VersioningConfiguration": {"Status": "Enabled"}}
+
+    def get_backup_plan(self, BackupPlanId):
+        return {"BackupPlan": {"Rules": [{
+            "RuleName": "daily", "ScheduleExpression": "cron(0 5 * * ? *)",
+            "TargetBackupVaultName": "vault-1",
+        }]}}
+
 
 class FakeSession:
     def __init__(self, clients):
@@ -134,12 +157,16 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     assert by_type["compute_instance"]["observed"]["security_group_ids"] == ["sg-demo"]
     assert by_type["database_instance"]["observed"]["storage_encrypted"] is True
     assert by_type["storage_bucket"]["resource_id"] == "arn:aws:s3:::demo-bucket"
+    assert by_type["storage_bucket"]["observed"]["publicly_accessible"] is True
+    assert by_type["storage_bucket"]["observed"]["blocks_public_access"] is True
+    assert by_type["storage_bucket"]["observed"]["versioning"]["Status"] == "Enabled"
     assert by_type["virtual_network"]["observed"]["cidr_block"] == "10.0.0.0/16"
     assert by_type["network_subnet"]["observed"]["vpc_id"] == "vpc-demo"
     assert by_type["network_security_group"]["observed"]["vpc_id"] == "vpc-demo"
     assert by_type["block_storage_volume"]["observed"]["encrypted"] is True
     assert by_type["block_storage_volume"]["observed"]["attached_instance_ids"] == ["i-demo"]
     assert by_type["backup_plan"]["name"] == "daily"
+    assert by_type["backup_plan"]["observed"]["backup_plan_rules"][0]["schedule_expression"].startswith("cron(")
     assert by_type["backup_vault"]["observed"]["number_of_recovery_points"] == 1
     assert by_type["backup_recovery_point"]["observed"]["is_encrypted"] is True
     assert result["collection_errors"] == []
