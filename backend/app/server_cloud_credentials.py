@@ -85,7 +85,7 @@ class ServerSideCloudCredentialResolver(CloudCredentialResolver):
         try:
             source_session = session_factory()
             secret_response = source_session.client("secretsmanager").get_secret_value(
-                SecretId=secret_arn
+                SecretId=secret_arn, VersionStage="AWSCURRENT"
             )
             external_id = secret_response.get("SecretString")
             if not isinstance(external_id, str) or not external_id:
