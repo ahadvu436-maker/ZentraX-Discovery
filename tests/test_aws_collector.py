@@ -44,6 +44,13 @@ class FakeClient:
     def get_bucket_policy_status(self, Bucket):
         return {"PolicyStatus": {"IsPublic": True}}
 
+    def get_bucket_acl(self, Bucket):
+        return {"Grants": [{
+            "Grantee": {"Type": "Group",
+                        "URI": "http://acs.amazonaws.com/groups/global/AllUsers"},
+            "Permission": "READ",
+        }]}
+
     def get_bucket_encryption(self, Bucket):
         return {"ServerSideEncryptionConfiguration": {
             "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]
@@ -158,6 +165,7 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     assert by_type["database_instance"]["observed"]["storage_encrypted"] is True
     assert by_type["storage_bucket"]["resource_id"] == "arn:aws:s3:::demo-bucket"
     assert by_type["storage_bucket"]["observed"]["publicly_accessible"] is True
+    assert by_type["storage_bucket"]["observed"]["acl_public"] is True
     assert by_type["storage_bucket"]["observed"]["blocks_public_access"] is False
     assert by_type["storage_bucket"]["observed"]["versioning"]["Status"] == "Enabled"
     assert by_type["virtual_network"]["observed"]["cidr_block"] == "10.0.0.0/16"
