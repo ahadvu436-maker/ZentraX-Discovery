@@ -267,14 +267,20 @@ def list_tenant_members(request: Request) -> dict[str, Any]:
 
 
 @router.put("/members/{user_id}/role")
+def _validate_role_change(actor_role: str, current_role: str | None, new_role: str) -> None:
+    """Prevent non-owners from changing an existing owner's privileges."""
+    if new_role == Role.OWNER.value and actor_role != Role.OWNER.value:
+        raise HTTPException(403, "Only an owner may assign the owner role")
+    if current_role == Role.OWNER.value and actor_role != Role.OWNER.value:
+        raise HTTPException(403, "Only an owner may change an owner's role")
+
+
 def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Request) -> dict[str, str]:
     tenant_id, actor = _require_session_identity(request, Permission.MEMBER_MANAGE)
     try:
         target_user_id = str(UUID(user_id))
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(422, "User ID must be a UUID") from exc
-    if payload.role == Role.OWNER and actor["role"] != Role.OWNER.value:
-        raise HTTPException(403, "Only an owner may assign the owner role")
     with pooled_connection() as connection:
         _tenant_context(connection, tenant_id)
         exists = connection.execute("SELECT 1 FROM users WHERE id=%s", (target_user_id,)).fetchone()
@@ -284,6 +290,7 @@ def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Req
             "SELECT role FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s",
             (tenant_id, target_user_id),
         ).fetchone()
+        _validate_role_change(actor["role"], current[0] if current else None, payload.role.value)
         if current and current[0] == Role.OWNER.value and payload.role != Role.OWNER:
             owners = connection.execute(
                 "SELECT count(*) FROM tenant_memberships WHERE tenant_id=%s AND role='owner'",
