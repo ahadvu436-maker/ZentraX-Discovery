@@ -33,6 +33,7 @@ from risk_analysis.engine import analyze_risks
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("ZENTRAX_DATABASE_PATH", "./zentrax_discovery.db"))
 _CURRENT_TENANT: ContextVar[str | None] = ContextVar("zentrax_current_tenant", default=None)
+_CURRENT_ROLE: ContextVar[str | None] = ContextVar("zentrax_current_role", default=None)
 _POSTGRES_TABLES = {
     "scans": "demo_scans", "assets": "demo_assets",
     "dependencies": "demo_dependencies", "findings": "demo_findings",
@@ -90,11 +91,13 @@ app.include_router(oidc_router)
 
 @app.middleware("http")
 async def isolate_request_tenant_context(request: Request, call_next):
-    token = _CURRENT_TENANT.set(None)
+    tenant_token = _CURRENT_TENANT.set(None)
+    role_token = _CURRENT_ROLE.set(None)
     try:
         return await call_next(request)
     finally:
-        _CURRENT_TENANT.reset(token)
+        _CURRENT_ROLE.reset(role_token)
+        _CURRENT_TENANT.reset(tenant_token)
 
 
 @app.middleware("http")
@@ -126,20 +129,21 @@ async def enforce_rate_limit(request: Request, call_next):
 
 def require_permission(permission: Permission):
     def dependency(tenant_id: str = Depends(tenant)) -> None:
-        raw_roles = os.getenv("ZENTRAX_TENANT_ROLES", "{}")
-        try:
-            role_map = json.loads(raw_roles)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=503, detail="Role configuration is invalid")
-        if not isinstance(role_map, dict):
-            raise HTTPException(status_code=503, detail="Role configuration is invalid")
-        role = role_map.get(tenant_id, "viewer")
+        role = _CURRENT_ROLE.get()
+        if role is None:
+            raw_roles = os.getenv("ZENTRAX_TENANT_ROLES", "{}")
+            try:
+                role_map = json.loads(raw_roles)
+            except json.JSONDecodeError:
+                raise HTTPException(status_code=503, detail="Role configuration is invalid")
+            if not isinstance(role_map, dict):
+                raise HTTPException(status_code=503, detail="Role configuration is invalid")
+            role = role_map.get(tenant_id, "viewer")
         try:
             authorize(role, permission)
         except AuthorizationError:
             raise HTTPException(status_code=403, detail="Insufficient role permissions")
     return dependency
-
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -222,11 +226,19 @@ def init_db() -> None:
         );
         """)
 
-async def tenant(x_api_key: str | None = Header(default=None)) -> str:
-    try:
-        tenant_id = resolve_tenant(x_api_key)
-    except TenantAuthenticationError:
-        raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
+async def tenant(request: Request, x_api_key: str | None = Header(default=None)) -> str:
+    if x_api_key:
+        try:
+            tenant_id = resolve_tenant(x_api_key)
+        except TenantAuthenticationError:
+            raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
+    else:
+        from backend.app.auth.oidc_sessions import resolve_session
+        identity = await run_in_threadpool(resolve_session, request)
+        if not identity:
+            raise HTTPException(status_code=401, detail="A valid tenant API key or OIDC session is required.")
+        tenant_id = identity["tenant_id"]
+        _CURRENT_ROLE.set(identity["role"])
     if postgres_enabled():
         try:
             tenant_id = str(uuid.UUID(tenant_id))
