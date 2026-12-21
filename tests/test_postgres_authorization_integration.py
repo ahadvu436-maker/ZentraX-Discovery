@@ -356,3 +356,57 @@ def test_real_postgres_reclaims_worker_job_after_expired_lease():
     finally:
         with psycopg.connect(ADMIN_DSN) as admin:
             admin.execute("DELETE FROM scans WHERE id=%s", (queued["scan_id"],))
+
+
+def test_real_postgres_membership_deactivation_revokes_existing_sessions_atomically():
+    if not ADMIN_DSN:
+        pytest.skip("POSTGRES_ADMIN_DSN is required for membership lifecycle integration")
+    import uuid
+
+    tenant_id, owner_id, member_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    owner_email = f"owner-{owner_id}@integration.invalid"
+    member_email = f"member-{member_id}@integration.invalid"
+    token_hash = f"deactivation-session-{member_id}"
+    try:
+        with psycopg.connect(ADMIN_DSN) as admin:
+            admin.execute("INSERT INTO tenants(id,name) VALUES (%s,%s)", (tenant_id, "deactivation-test"))
+            admin.execute(
+                "INSERT INTO users(id,email,display_name) VALUES (%s,%s,%s),(%s,%s,%s)",
+                (owner_id, owner_email, "Owner", member_id, member_email, "Member"),
+            )
+            admin.execute(
+                "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES (%s,%s,'owner'),(%s,%s,'viewer')",
+                (tenant_id, owner_id, tenant_id, member_id),
+            )
+
+        with psycopg.connect(DSN) as runtime:
+            runtime.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+            runtime.execute(
+                "INSERT INTO auth_sessions(token_hash,tenant_id,user_id,expires_at) VALUES (%s,%s,%s,now()+interval '1 hour')",
+                (token_hash, tenant_id, member_id),
+            )
+            runtime.execute(
+                "SELECT set_tenant_membership_active(%s,%s,FALSE)",
+                (tenant_id, member_id),
+            )
+            assert runtime.execute(
+                "SELECT is_active FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s",
+                (tenant_id, member_id),
+            ).fetchone()[0] is False
+            assert runtime.execute(
+                "SELECT count(*) FROM auth_sessions WHERE tenant_id=%s AND user_id=%s",
+                (tenant_id, member_id),
+            ).fetchone()[0] == 0
+
+            # A deactivated member cannot be restored to an authenticated session
+            # merely by retaining or replaying the previously issued cookie.
+            assert runtime.execute(
+                """SELECT count(*) FROM auth_sessions s
+                   JOIN tenant_memberships m ON m.tenant_id=s.tenant_id AND m.user_id=s.user_id
+                   WHERE s.token_hash=%s AND m.is_active=TRUE""",
+                (token_hash,),
+            ).fetchone()[0] == 0
+    finally:
+        with psycopg.connect(ADMIN_DSN) as admin:
+            admin.execute("DELETE FROM tenants WHERE id=%s", (tenant_id,))
+            admin.execute("DELETE FROM users WHERE id IN (%s,%s)", (owner_id, member_id))
