@@ -5,3 +5,5 @@ google-cloud-asset>=3.26,<4
 
 # Shared bounded PostgreSQL connection pool
 psycopg[binary,pool]>=3.2,<4
+
+prometheus-client>=0.20,<1
