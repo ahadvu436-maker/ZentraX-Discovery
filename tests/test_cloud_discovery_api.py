@@ -56,3 +56,12 @@ def test_main_api_registers_persisted_cloud_analysis_and_report_routes():
     assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/report"]
     assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/report.csv"]
     assert "get" in paths["/api/v1/cloud-discovery/scans/{scan_id}/report.pdf"]
+
+
+def test_cloud_report_csv_cells_neutralize_spreadsheet_formulas():
+    from backend.app.cloud_discovery_api import _csv_safe_cell
+
+    assert _csv_safe_cell("=HYPERLINK(\"https://attacker.example\")").startswith("'=")
+    assert _csv_safe_cell("  +SUM(A1:A2)").startswith("'")
+    assert _csv_safe_cell("@cmd") == "'@cmd"
+    assert _csv_safe_cell("ordinary-resource-id") == "ordinary-resource-id"
