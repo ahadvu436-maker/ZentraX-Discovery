@@ -74,7 +74,10 @@ def _tenant_context(connection: Any, tenant_id: str) -> None:
 
 
 def _discovery(issuer: str) -> dict[str, Any]:
-    return _https_json(issuer.rstrip("/") + "/.well-known/openid-configuration")
+    metadata = _https_json(issuer.rstrip("/") + "/.well-known/openid-configuration")
+    if metadata.get("issuer") != issuer:
+        raise HTTPException(502, "OIDC discovery issuer does not match configured issuer")
+    return metadata
 
 
 @router.get("/login")
