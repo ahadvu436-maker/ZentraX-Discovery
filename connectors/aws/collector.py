@@ -83,6 +83,7 @@ class AwsDiscoveryCollector:
                 for operation, output_key, response_key in (
                     ("get_public_access_block", "public_access_block", "PublicAccessBlockConfiguration"),
                     ("get_bucket_policy_status", "policy_status", "PolicyStatus"),
+                    ("get_bucket_acl", "acl", "Grants"),
                     ("get_bucket_encryption", "encryption_configuration", "ServerSideEncryptionConfiguration"),
                     ("get_bucket_versioning", "versioning", "VersioningConfiguration"),
                 ):
@@ -106,8 +107,25 @@ class AwsDiscoveryCollector:
                             "BlockPublicPolicy", "RestrictPublicBuckets",
                         )
                     )
-                if observed.get("policy_is_public") is True:
-                    observed["publicly_accessible"] = not observed.get("blocks_public_access", False)
+                acl_public = any(
+                    isinstance(grant, dict)
+                    and grant.get("Grantee", {}).get("URI") in {
+                        "http://acs.amazonaws.com/groups/global/AllUsers",
+                        "http://acs.amazonaws.com/groups/global/AuthenticatedUsers",
+                    }
+                    for grant in observed.get("acl", []) or []
+                )
+                observed["acl_public"] = acl_public
+                restrict_public_buckets = bool(
+                    access_block and access_block.get("RestrictPublicBuckets") is True
+                )
+                ignore_public_acls = bool(
+                    access_block and access_block.get("IgnorePublicAcls") is True
+                )
+                observed["publicly_accessible"] = (
+                    (observed.get("policy_is_public") is True and not restrict_public_buckets)
+                    or (acl_public and not ignore_public_acls)
+                )
                 assets.append({
                     "provider": "aws", "asset_type": "storage_bucket",
                     "resource_id": f"arn:aws:s3:::{name}", "name": name,
