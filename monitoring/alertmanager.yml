@@ -1,0 +1,20 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: "${ZENTRAX_SMTP_HOST}:587"
+  smtp_from: "${ZENTRAX_ALERT_FROM}"
+  smtp_auth_username: "${ZENTRAX_SMTP_USERNAME}"
+  smtp_auth_password: "${ZENTRAX_SMTP_PASSWORD}"
+  smtp_require_tls: true
+
+route:
+  receiver: zentrax-ops-email
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: zentrax-ops-email
+    email_configs:
+      - to: "${ZENTRAX_ALERT_TO}"
+        send_resolved: true
