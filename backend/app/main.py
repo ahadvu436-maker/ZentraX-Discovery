@@ -116,12 +116,26 @@ async def collect_http_metrics(request: Request, call_next):
         HTTP_DURATION.labels(request.method, route).observe(time.perf_counter() - started)
 
 
+def _rate_limit_key(request: Request) -> str:
+    """Rate-limit authenticated callers by credential hash, not a shared proxy IP."""
+    api_key = request.headers.get("x-api-key", "")
+    if api_key:
+        identity = "api-key:" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    else:
+        session_cookie = request.cookies.get("__Host-zx_session", "")
+        if session_cookie:
+            identity = "session:" + hashlib.sha256(session_cookie.encode("utf-8")).hexdigest()
+        else:
+            client_ip = request.client.host if request.client else "unknown"
+            identity = "anonymous-ip:" + client_ip
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
 @app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
     """Apply a per-client fixed-window limit to API routes in this demo process."""
     if request.url.path.startswith("/api/"):
-        client_ip = request.client.host if request.client else "unknown"
-        client_key = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+        client_key = _rate_limit_key(request)
         if not await run_in_threadpool(allow_api_request, client_key):
             RATE_LIMIT_REJECTIONS.inc()
             return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
