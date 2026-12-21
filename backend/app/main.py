@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.auth.oidc_sessions import router as oidc_router
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
+from backend.app.security.response_headers import ZeroTrustResponseHeadersMiddleware
 from backend.app.security.rate_limit import FixedWindowRateLimiter
 from monitoring.prometheus_metrics import (HTTP_REQUESTS, HTTP_DURATION, RATE_LIMIT_REJECTIONS, DB_POOL_WAITING, prometheus_payload)
 from dependency_engine.mapper import build_dependency_map
@@ -88,6 +89,7 @@ app = FastAPI(
     description="Read-only cloud infrastructure discovery and resilience assessment. Live provider scans require a tenant-owned authorization grant and server-side credentials; legacy /api/v1/scans routes are synthetic demo data.",
     lifespan=lifespan,
 )
+app.add_middleware(ZeroTrustResponseHeadersMiddleware)
 app.include_router(oidc_router)
 
 @app.middleware("http")
