@@ -19,6 +19,13 @@ BEGIN
         RAISE EXCEPTION 'tenant context mismatch' USING ERRCODE = '42501';
     END IF;
 
+    -- Serialize membership lifecycle changes for this tenant so concurrent
+    -- owner deactivations cannot both observe the same active-owner count.
+    PERFORM 1 FROM tenants WHERE id = p_tenant_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'tenant does not exist' USING ERRCODE = '23503';
+    END IF;
+
     SELECT role, is_active INTO current_role, current_active
       FROM tenant_memberships
      WHERE tenant_id = p_tenant_id AND user_id = p_user_id
