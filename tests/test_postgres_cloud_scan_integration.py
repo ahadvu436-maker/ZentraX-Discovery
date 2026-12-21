@@ -86,6 +86,18 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
         assert "BACKUP_ENCRYPTION_NOT_EVIDENCED" in codes
         assert "UNENCRYPTED_ASSET" in codes
         assert "BACKUP_RECOVERY_POINT_UNHEALTHY" in codes
+
+        assert report["dependency_analysis"]["edges"]
+        assert report["dependency_analysis"]["edges"][0]["source"] == "i-001"
+        assert report["backup_analysis"]["backup_asset_count"] == 1
+        assert report["backup_analysis"]["restore_test_evidence"] == "not_provided"
+        assert report["risk_analysis"]["finding_count"] >= 4
+        assert report["collection_errors"] == []
+        assert "CI fixture only; not a customer cloud account." in report["limitations"]
+
+        history = repository.list_scans(tenant_id=tenant_id, limit=10)
+        assert any(item["scan_id"] == scan_id and item["provider"] == "aws"
+                   for item in history)
     finally:
         with psycopg.connect(ADMIN_DSN) as admin:
             admin.execute("DELETE FROM scans WHERE id=%s", (scan_id,))
