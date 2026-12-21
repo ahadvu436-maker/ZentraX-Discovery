@@ -14,3 +14,4 @@ venv
 node_modules
 dist
 build
+requirements-dev.txt
