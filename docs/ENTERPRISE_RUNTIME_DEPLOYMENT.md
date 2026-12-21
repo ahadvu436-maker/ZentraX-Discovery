@@ -35,7 +35,7 @@ publicly. The worker metrics endpoint is exposed only to services on the
 compose network and is scraped by Prometheus using the `worker:8001` service
 name. The worker uses the same image with a separate process command. Configure
 multiple worker replicas only after sizing PostgreSQL connection limits and
-validating tenant-specific scheduling.
+validating tenant-specific scheduling. Set `ZENTRAX_WORKER_TENANT_IDS` to an explicit comma-separated allowlist of tenant UUIDs (or the legacy single `ZENTRAX_WORKER_TENANT_ID`). The worker claims jobs one tenant at a time, sets transaction-local PostgreSQL RLS context for that tenant, and never enumerates tenants through a privileged cross-tenant query. Multiple worker replicas may share the allowlist; PostgreSQL row locks and `SKIP LOCKED` prevent duplicate claims.
 
 ## Monitoring and alerts
 
