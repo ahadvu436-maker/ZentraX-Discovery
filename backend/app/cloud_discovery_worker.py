@@ -15,6 +15,22 @@ from backend.app.server_cloud_credentials import ServerSideCloudCredentialResolv
 from monitoring.prometheus_metrics import WORKER_JOBS, WORKER_JOB_DURATION
 
 
+def configured_tenant_ids() -> tuple[str, ...]:
+    """Read an explicit allowlist of tenant UUIDs; never enumerate across RLS."""
+    raw = os.getenv("ZENTRAX_WORKER_TENANT_IDS", "").strip()
+    if not raw:
+        raw = os.getenv("ZENTRAX_WORKER_TENANT_ID", "").strip()
+    if not raw:
+        raise ValueError("Set ZENTRAX_WORKER_TENANT_ID or ZENTRAX_WORKER_TENANT_IDS.")
+    values = [item.strip() for item in raw.split(",") if item.strip()]
+    if not values or len(values) > 1000:
+        raise ValueError("Worker tenant allowlist must contain between 1 and 1000 tenant UUIDs.")
+    normalized = tuple(str(UUID(value)) for value in values)
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("Worker tenant allowlist must not contain duplicates.")
+    return normalized
+
+
 def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
     tenant_id = str(UUID(tenant_id))
     worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}"
@@ -92,16 +108,21 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
 
 
 def main() -> None:
-    tenant_id = os.environ.get("ZENTRAX_WORKER_TENANT_ID", "")
-    if not tenant_id:
-        raise SystemExit("ZENTRAX_WORKER_TENANT_ID is required; worker is tenant-scoped.")
+    try:
+        tenant_ids = configured_tenant_ids()
+    except (ValueError, TypeError) as exc:
+        raise SystemExit(str(exc)) from exc
     poll_seconds = max(1, int(os.getenv("ZENTRAX_WORKER_POLL_SECONDS", "5")))
     metrics_port = int(os.getenv("ZENTRAX_WORKER_METRICS_PORT", "8001"))
     if metrics_port > 0:
         from prometheus_client import start_http_server
         start_http_server(metrics_port, addr=os.getenv("ZENTRAX_WORKER_METRICS_BIND", "0.0.0.0"))
     while True:
-        if not run_once(tenant_id=tenant_id):
+        processed_any = False
+        for tenant_id in tenant_ids:
+            if run_once(tenant_id=tenant_id):
+                processed_any = True
+        if not processed_any:
             time.sleep(poll_seconds)
 
 
