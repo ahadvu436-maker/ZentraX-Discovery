@@ -47,12 +47,12 @@ class PostgresCloudAuthorizationRepository:
                 "ZENTRAX_POSTGRES_DSN is required for durable cloud authorization storage."
             )
         try:
-            import psycopg
+            from backend.app.postgres_runtime import pooled_connection
         except ImportError as exc:
             raise PostgresAuthorizationStoreError(
                 "PostgreSQL support is not installed; install the project requirements."
             ) from exc
-        return psycopg.connect(self._dsn)
+        return pooled_connection()
 
     @staticmethod
     def _normalize_tenant_id(tenant_id: str) -> str:
