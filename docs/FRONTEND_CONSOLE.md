@@ -2,59 +2,51 @@
 
 ## Status
 
-The initial React + TypeScript + Vite console is an early development interface, not an enterprise-ready production portal. It connects to the existing FastAPI routes and deliberately labels the current scan-creation workflow as synthetic demo data.
+The React + TypeScript + Vite console is an early-access tenant workspace. It connects to the current FastAPI cloud-discovery API; it is no longer limited to the synthetic demo routes. It is not yet a production enterprise portal.
 
-## Local development
+## Current workflow
 
-From the repository root:
+The connection panel supports:
 
-```bash
-cd frontend
-npm install
-npm run dev
-```
+- A tenant API key, held in component memory only; or
+- Enterprise OIDC sign-in through `/auth/oidc/login`, when the API and TLS reverse proxy are configured for the same browser origin.
 
-The Vite development server proxies `/api` and `/health` to `http://127.0.0.1:8000` by default. Start the FastAPI backend separately. Override the proxy target with `ZENTRAX_API_PROXY`.
+After authentication, the console can:
 
-For a production build:
+- List the current tenant's persisted cloud scans.
+- Queue an AWS, Azure or GCP scan using a previously provisioned grant.
+- Retrieve the selected scan's persisted asset and finding evidence.
+- Request dependency, risk and backup analysis from the tenant-scoped API.
+- Export backend-generated CSV and PDF reports.
 
-```bash
-npm run typecheck
-npm run build
-npm run preview
-```
-
-Set `VITE_API_BASE_URL` to the API origin at build time when using a separately hosted API. Configure TLS, trusted origins, reverse proxying and the backend CORS policy at deployment; do not use permissive wildcard CORS.
+The scan form accepts only a grant ID and approved account/subscription/project scope. Provider credentials are resolved by the backend worker and are never entered into the browser.
 
 ## API integration
 
-The console currently calls these existing endpoints:
+The console uses these endpoints:
 
-- `GET /health`
-- `GET /api/v1/scans`
-- `POST /api/v1/scans` (provider is constrained to `demo`)
-- `GET /api/v1/scans/{scan_id}/assets`
-- `GET /api/v1/scans/{scan_id}/findings`
-- `GET /api/v1/scans/{scan_id}/analysis/risks`
-- `GET /api/v1/scans/{scan_id}/analysis/dependencies`
-- `GET /api/v1/scans/{scan_id}/analysis/backup`
-- `GET /api/v1/scans/{scan_id}/report.csv`
-- `GET /api/v1/scans/{scan_id}/report.pdf`
-- `GET /api/v1/audit`
+- `GET /health` and `GET /auth/oidc/session`
+- `GET /api/v1/cloud-discovery/scans`
+- `POST /api/v1/cloud-discovery`
+- `GET /api/v1/cloud-discovery/scans/{scan_id}`
+- `GET /api/v1/cloud-discovery/scans/{scan_id}/analysis/{risks|dependencies|backup}`
+- `GET /api/v1/cloud-discovery/scans/{scan_id}/report.{csv|pdf}`
+- `POST /auth/oidc/logout` for browser-session logout
 
-Exposure and historical-exposure screens remain explicitly unavailable because there is no live API/data source for those views yet.
-
-## Credential handling
-
-The tenant API key is held in React component memory only. It is not written to localStorage, sessionStorage, cookies, URL parameters, logs or build-time environment variables. It is cleared on disconnect and page reload. This reduces persistence but does not make browser-based API-key entry suitable for a high-assurance enterprise identity architecture. XSS, compromised extensions, browser memory inspection and endpoint security remain relevant risks.
-
-Do not enter cloud-provider credentials in this UI. Provider credentials must remain server-side in an approved secret manager and use customer-authorized least-privilege roles. Before production, replace direct tenant API-key browser authentication with enterprise SSO/OIDC, MFA, short-lived scoped sessions, CSRF protections where applicable, CSP and security-reviewed session handling.
+Grant provisioning and tenant membership administration are not yet exposed as complete self-service UI workflows; grants and memberships must be provisioned through the authorized backend/operator process.
 
 ## Known limitations
 
-- No production identity lifecycle, SSO, MFA or user management UI.
-- No production database or verified production tenant isolation.
-- Current scan creation uses synthetic demo inventory; it does not contact customer infrastructure.
-- No live exposure or historical exposure backend integration.
-- The dependency/risk/backup result payloads are shown as backend JSON pending stable typed response contracts and richer visualizations.
-- No production deployment, browser security review, accessibility audit or independent penetration test has been completed.
+- Exposure intelligence and historical exposure screens have no live data source and remain explicitly unavailable.
+- Dependency and backup analysis are currently presented as structured response data; a full interactive topology graph and advanced evidence drill-down remain unfinished.
+- The console has no complete organization/user administration, invitation, deactivation or MFA policy UI.
+- Scan creation queues a job; customer staging must verify real provider execution, progress, retries, cancellation and error visibility.
+- The UI is early access and still needs browser security, accessibility, usability and customer acceptance review.
+
+## Local demo and credentials
+
+The legacy `/api/v1/scans` demo workflow creates synthetic records only. It does not contact AWS, Azure, GCP or on-premises systems. Never represent those demo records as live discovery.
+
+The API key is kept in React component memory and is not written to localStorage, sessionStorage, cookies or URLs. This reduces persistence but does not make browser API-key entry suitable for a high-assurance production identity architecture. Prefer configured OIDC sessions for enterprise use.
+
+Do not enter cloud-provider credentials in the UI. Provider credentials must remain server-side in an approved secret manager and use customer-authorized least-privilege roles. Before production, complete CSP/security-header review, trusted-origin and TLS configuration, session and CSRF testing, accessibility review and independent security assessment.
