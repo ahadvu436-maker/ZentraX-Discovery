@@ -7,10 +7,10 @@ services:
     environment:
       ZENTRAX_DB_POOL_MIN: ${ZENTRAX_DB_POOL_MIN:-2}
       ZENTRAX_DB_POOL_MAX: ${ZENTRAX_DB_POOL_MAX:-10}
-    ports:
-      - "127.0.0.1:8000:8000"
+    expose:
+      - "8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://api:8000/health/ready', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -26,6 +26,7 @@ services:
       ZENTRAX_DB_POOL_MAX: ${ZENTRAX_WORKER_DB_POOL_MAX:-5}
       ZENTRAX_WORKER_POLL_SECONDS: ${ZENTRAX_WORKER_POLL_SECONDS:-5}
       ZENTRAX_WORKER_METRICS_PORT: 8001
+      ZENTRAX_WORKER_METRICS_BIND: 0.0.0.0
     expose:
       - "8001"
     healthcheck:
