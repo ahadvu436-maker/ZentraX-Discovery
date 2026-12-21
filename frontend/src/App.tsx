@@ -109,7 +109,7 @@ export default function App() {
   }, [apiKey, apiBase]);
 
   useEffect(() => {
-    if (connected && scanId) void loadSelectedScan(scanId);
+    if (connected && scanId) { setAnalysis(null); void loadSelectedScan(scanId); }
   }, [connected, scanId, loadSelectedScan]);
 
   async function connectApi(event: FormEvent) {
@@ -390,7 +390,7 @@ function DependencyGraph({ data }: { data: Record<string, unknown> }) {
     x: 20 + (index % columns) * (nodeWidth + gapX),
     y: 16 + Math.floor(index / columns) * (nodeHeight + gapY)
   });
-  const nodeIndex = new Map(visibleNodes.map((node, index) => [node.id, index]));
+  const nodeIndex = new Map<string, number>(visibleNodes.map((node, index): [string, number] => [node.id, index]));
   const selected = visibleNodes.find((node) => node.id === selectedId) ?? null;
   const relatedEdges = selected ? edges.filter((edge) => edge.source === selected.id || edge.target === selected.id) : [];
   const blastRadius = recordValue(data.blast_radius);
@@ -501,7 +501,7 @@ function AuditPanel({ connected, apiKey, apiBase }: { connected: boolean; apiKey
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "Audit API unavailable."); });
     return () => { cancelled = true; };
   }, [connected, apiKey, apiBase]);
-  if (!connected) return <section className="panel"><EmptyState title="API connection required" text="Connect a tenant API key to retrieve audit events." /></section>;
+  if (!connected) return <section className="panel"><EmptyState title="API connection required" text="Connect with a tenant API key or enterprise SSO to retrieve audit events." /></section>;
   if (error) return <section className="panel"><EmptyState title="Audit access unavailable" text={error} /></section>;
   return <section className="panel"><PanelHeader title="Tenant audit events" subtitle="Latest events returned by the backend (up to 100)." />
     {events.length ? <div className="audit-list">{events.map((event, index) => <div className="audit-row" key={`${event.created_at}-${index}`}><span className="audit-dot" /><div><b>{event.action}</b><small>{event.resource_id ?? "No resource ID"} · {formatDate(event.created_at)}</small></div></div>)}</div> : <EmptyState title="No audit events" text="No audit events were returned for this tenant." />}
