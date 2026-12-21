@@ -92,6 +92,17 @@ class AwsDiscoveryCollector:
                         continue
                     try:
                         response = method(Bucket=name)
+                        if operation == "get_bucket_acl":
+                            group_uris = {
+                                "http://acs.amazonaws.com/groups/global/AllUsers",
+                                "http://acs.amazonaws.com/groups/global/AuthenticatedUsers",
+                            }
+                            observed["acl_public"] = any(
+                                isinstance(grant, dict)
+                                and grant.get("Grantee", {}).get("URI") in group_uris
+                                for grant in response.get("Grants", []) or []
+                            )
+                            continue
                         observed[output_key] = response.get(response_key) or {}
                         if operation == "get_bucket_policy_status":
                             observed["policy_is_public"] = (
@@ -107,15 +118,7 @@ class AwsDiscoveryCollector:
                             "BlockPublicPolicy", "RestrictPublicBuckets",
                         )
                     )
-                acl_public = any(
-                    isinstance(grant, dict)
-                    and grant.get("Grantee", {}).get("URI") in {
-                        "http://acs.amazonaws.com/groups/global/AllUsers",
-                        "http://acs.amazonaws.com/groups/global/AuthenticatedUsers",
-                    }
-                    for grant in observed.get("acl", []) or []
-                )
-                observed["acl_public"] = acl_public
+                acl_public = observed.get("acl_public") is True
                 restrict_public_buckets = bool(
                     access_block and access_block.get("RestrictPublicBuckets") is True
                 )
