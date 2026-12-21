@@ -37,3 +37,23 @@ OIDC issuer/subject, an authenticated owner or admin can call
 supported role) to change a membership. Only an owner may assign the owner
 role, and the last owner cannot be demoted. Membership changes are stored in
 PostgreSQL and take effect on the next request.
+
+
+## Browser transaction and CSRF protections
+
+The authorization request now sets a short-lived, Secure, HttpOnly, SameSite=Lax
+`__Host-zx_oidc_state` cookie. The callback consumes the stored state only when
+the cookie hash matches the browser that initiated login. This prevents a
+callback URL or state value copied from another browser from completing a login.
+The state-cookie hash is stored in PostgreSQL; the raw browser binding is not.
+
+Session logout and membership-role changes require an Origin matching the
+configured HTTPS redirect origin and reject cross-site Fetch Metadata. Session
+cookies remain HttpOnly, Secure and SameSite=Lax. A successful login revokes
+the previous session cookie presented by that browser and issues a fresh opaque
+server-side session. Login, logout and membership-role changes are appended to
+the tenant audit chain.
+
+Apply migration `012_oidc_browser_binding.sql` after migration 010 before
+enabling the updated callback handler. Existing pending login transactions
+without a browser binding are intentionally rejected and must be restarted.
