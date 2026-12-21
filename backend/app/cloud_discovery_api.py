@@ -367,6 +367,14 @@ def get_persisted_cloud_report(
     }
 
 
+def _csv_safe_cell(value: Any) -> str:
+    """Neutralize spreadsheet formulas in untrusted provider-controlled CSV cells."""
+    text = "" if value is None else str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
 @router.get("/api/v1/cloud-discovery/scans/{scan_id}/report.csv")
 def export_persisted_cloud_report_csv(
     scan_id: str,
@@ -381,16 +389,20 @@ def export_persisted_cloud_report_csv(
     writer.writerow(["record_type", "id", "name_or_code", "type_or_severity",
                      "provider", "region", "evidence"])
     for asset in report["assets"]:
-        writer.writerow(["asset", asset["id"], asset.get("name") or "",
-                         asset.get("asset_type") or "", asset.get("provider") or "",
-                         asset.get("region") or "",
-                         json.dumps(asset.get("evidence") or {}, sort_keys=True, default=str)])
+        writer.writerow([_csv_safe_cell(value) for value in [
+            "asset", asset["id"], asset.get("name") or "",
+            asset.get("asset_type") or "", asset.get("provider") or "",
+            asset.get("region") or "",
+            json.dumps(asset.get("evidence") or {}, sort_keys=True, default=str),
+        ]])
     for finding in report["findings"]:
-        writer.writerow(["finding", finding["id"], finding.get("code") or "",
-                         finding.get("severity") or "", "", "",
-                         json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str)])
+        writer.writerow([_csv_safe_cell(value) for value in [
+            "finding", finding["id"], finding.get("code") or "",
+            finding.get("severity") or "", "", "",
+            json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str),
+        ]])
     for error in report["collection_errors"]:
-        writer.writerow(["collection_error", "", str(error), "", "", "", ""])
+        writer.writerow([_csv_safe_cell(value) for value in ["collection_error", "", error, "", "", "", ""]])
     return Response(
         content=output.getvalue(),
         media_type="text/csv; charset=utf-8",
