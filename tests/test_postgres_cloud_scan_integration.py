@@ -74,6 +74,10 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
             result=result,
         )
         assert status == "succeeded"
+        jobs.complete(
+            tenant_id=tenant_id, job_id=claimed["job_id"],
+            scan_id=scan_id, status=status, worker_id="ci-worker",
+        )
 
         report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
         assert report is not None
@@ -98,7 +102,7 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
 
         history = repository.list_scans(tenant_id=tenant_id, limit=10)
         assert any(item["scan_id"] == scan_id and item["provider"] == "aws"
-                   for item in history)
+                   and item["job_status"] == "succeeded" for item in history)
     finally:
         with psycopg.connect(ADMIN_DSN) as admin:
             admin.execute("DELETE FROM scans WHERE id=%s", (scan_id,))
