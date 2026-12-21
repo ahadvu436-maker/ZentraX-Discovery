@@ -1,0 +1,54 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main, "security/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install audit tool
+        run: python -m pip install --upgrade pip pip-audit
+      - name: Audit runtime, cloud and AWS dependencies
+        run: |
+          pip-audit -r requirements.txt
+          pip-audit -r requirements-cloud.txt
+          pip-audit -r requirements-aws.txt
+
+  static-security-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install application dependencies and Bandit
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-cloud.txt bandit
+      - name: Run Bandit
+        run: bandit -r backend connectors dependency_engine backup_discovery risk_analysis -ll
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Scan repository for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
