@@ -130,7 +130,8 @@ class AwsDiscoveryCollector:
                     (observed.get("policy_is_public") is True and not restrict_public_buckets)
                     or (acl_public and not ignore_public_acls)
                 )
-                bucket_region = observed.get("location") or "us-east-1"
+                location_failed = "get_bucket_location" in observed.get("collection_errors", {})
+                bucket_region = observed.get("location") or ("unknown" if location_failed else "us-east-1")
                 if bucket_region == "EU":
                     bucket_region = "eu-west-1"
                 assets.append({
