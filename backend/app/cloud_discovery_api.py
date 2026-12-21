@@ -6,7 +6,8 @@ import os
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
+from contextvars import ContextVar
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
@@ -22,6 +23,7 @@ from database.postgres_authorization import (
 )
 
 router = APIRouter()
+_CURRENT_ROLE: ContextVar[str | None] = ContextVar("zentrax_cloud_api_role", default=None)
 
 
 class CloudDiscoveryRequest(BaseModel):
@@ -50,6 +52,7 @@ class CloudDiscoveryRequest(BaseModel):
 
 
 def _require_permission(tenant_id: str, permission: Permission) -> None:
+    role = _CURRENT_ROLE.get()
     try:
         role_map = json.loads(os.getenv("ZENTRAX_TENANT_ROLES", "{}"))
     except json.JSONDecodeError as exc:
@@ -57,30 +60,38 @@ def _require_permission(tenant_id: str, permission: Permission) -> None:
     if not isinstance(role_map, dict):
         raise HTTPException(status_code=503, detail="Role configuration is invalid")
     try:
-        authorize(role_map.get(tenant_id, "viewer"), permission)
+        authorize(role if role is not None else role_map.get(tenant_id, "viewer"), permission)
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail="Insufficient role permissions") from exc
 
 
-def _tenant_from_key(x_api_key: str | None) -> str:
+def _tenant_from_key(x_api_key: str | None, request: Request) -> str:
+    if x_api_key:
+        try:
+            tenant_id = resolve_tenant(x_api_key)
+        except TenantAuthenticationError as exc:
+            raise HTTPException(status_code=401, detail="A valid tenant API key is required") from exc
+        _CURRENT_ROLE.set(None)
+    else:
+        from backend.app.auth.oidc_sessions import resolve_session
+        identity = resolve_session(request)
+        if not identity:
+            raise HTTPException(status_code=401, detail="A valid tenant API key or OIDC session is required")
+        tenant_id = identity["tenant_id"]
+        _CURRENT_ROLE.set(identity["role"])
     try:
-        tenant_id = resolve_tenant(x_api_key)
         return str(UUID(tenant_id))
-    except TenantAuthenticationError as exc:
-        raise HTTPException(status_code=401, detail="A valid tenant API key is required") from exc
     except (ValueError, TypeError, AttributeError) as exc:
-        raise HTTPException(
-            status_code=403,
-            detail="This cloud-discovery route requires a UUID-backed PostgreSQL tenant.",
-        ) from exc
+        raise HTTPException(status_code=403, detail="This cloud-discovery route requires a UUID-backed PostgreSQL tenant.") from exc
 
 
 @router.post("/api/v1/cloud-discovery", status_code=202)
 def create_cloud_discovery(
     payload: CloudDiscoveryRequest,
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
     # All providers use tenant-bound server-side secret bindings; no client secret is accepted here.
     scope = {
@@ -121,9 +132,10 @@ def create_cloud_discovery(
 @router.get("/api/v1/cloud-discovery/scans/{scan_id}")
 def get_cloud_discovery_scan(
     scan_id: str,
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.SCAN_READ)
     try:
         report = PostgresCloudScanRepository().get_scan(
@@ -139,9 +151,10 @@ def get_cloud_discovery_scan(
 @router.get("/api/v1/cloud-discovery/jobs/{job_id}")
 def get_cloud_discovery_job(
     job_id: str,
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.SCAN_READ)
     try:
         job = PostgresCloudJobRepository().get(tenant_id=tenant_id, job_id=job_id)
@@ -155,9 +168,10 @@ def get_cloud_discovery_job(
 @router.post("/api/v1/cloud-discovery/jobs/{job_id}/cancel")
 def cancel_cloud_discovery_job(
     job_id: str,
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
     try:
         cancelled = PostgresCloudJobRepository().cancel(
@@ -174,9 +188,10 @@ def cancel_cloud_discovery_job(
 @router.get("/api/v1/cloud-discovery/audit/events")
 def list_cloud_discovery_audit_events(
     limit: int = 100,
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.AUDIT_READ)
     try:
         events = PostgresAuditChainRepository().list_events(
@@ -191,9 +206,10 @@ def list_cloud_discovery_audit_events(
 
 @router.get("/api/v1/cloud-discovery/audit/verify")
 def verify_cloud_discovery_audit_chain(
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.AUDIT_READ)
     try:
         return PostgresAuditChainRepository().verify(tenant_id=tenant_id)
@@ -204,9 +220,10 @@ def verify_cloud_discovery_audit_chain(
 @router.get("/api/v1/cloud-discovery/audit/anchors")
 def list_cloud_discovery_audit_anchors(
     limit: int = 50,
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.AUDIT_READ)
     try:
         anchors = PostgresAuditAnchorRepository().list_anchors(
@@ -221,9 +238,10 @@ def list_cloud_discovery_audit_anchors(
 
 @router.get("/api/v1/cloud-discovery/audit/anchors/verify")
 def verify_cloud_discovery_external_audit_anchor(
+    request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    tenant_id = _tenant_from_key(x_api_key)
+    tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.AUDIT_READ)
     try:
         return verify_latest_external_anchor(
