@@ -56,7 +56,11 @@ class CloudAuthorizationGrant:
                     or not self.account_id.isascii() or not self.account_id.isdigit()
                     or not self.regions or len(self.regions) > 20
                     or len(set(self.regions)) != len(self.regions)
-                    or any(not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+", region) for region in self.regions)
+                    or any(
+                        not isinstance(region, str)
+                        or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+", region)
+                        for region in self.regions
+                    )
                     or self.subscription_ids or self.project_ids):
                 raise CloudAuthorizationError("The AWS grant scope is invalid.")
         elif self.provider == "azure":
@@ -74,7 +78,8 @@ class CloudAuthorizationGrant:
                     or not self.project_ids or len(self.project_ids) > 100
                     or len(set(self.project_ids)) != len(self.project_ids)
                     or any(
-                        not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
+                        not isinstance(project, str)
+                        or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
                         for project in self.project_ids
                     )):
                 raise CloudAuthorizationError("The GCP grant scope is invalid.")
