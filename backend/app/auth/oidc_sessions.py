@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from backend.app.security.rbac import Permission, Role, authorize, AuthorizationError
 from fastapi.responses import RedirectResponse
 
-from backend.app.auth.oidc import OIDCValidationError, verify_oidc_id_token
+from backend.app.auth.oidc import OIDCValidationError, verify_oidc_id_token, enforce_mfa_claims
 from backend.app.postgres_runtime import pooled_connection
 from backend.app.postgres_audit_chain import append_audit_event
 
@@ -209,6 +209,11 @@ def callback(code: str, state: str, request: Request) -> Response:
         )
     except OIDCValidationError as exc:
         raise HTTPException(401, "OIDC ID token validation failed") from exc
+    # No browser session is issued unless the trusted IdP attests an MFA method.
+    try:
+        enforce_mfa_claims(claims, required=os.getenv("ZENTRAX_OIDC_REQUIRE_MFA", "true").lower() in {"1", "true", "yes"})
+    except OIDCValidationError as exc:
+        raise HTTPException(403, "The identity provider did not attest the required MFA") from exc
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject or len(subject) > 255:
         raise HTTPException(401, "OIDC subject is invalid")
