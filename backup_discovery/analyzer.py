@@ -12,13 +12,19 @@ def analyze_backup_assets(assets: Iterable[dict[str, Any]]) -> dict[str, Any]:
         asset_id = str(item.get("id") or item.get("resource_id") or item.get("name") or "unknown")
         metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else item
         if str(item.get("category", "")).lower() in {"backup_plan", "backup-plan"} or "plan" in str(item.get("type", "")).lower():
+            plan_rules = metadata.get("backup_plan_rules") or metadata.get("rules") or []
+            rule_schedule = any(
+                isinstance(rule, dict)
+                and (rule.get("schedule_expression") or rule.get("schedule"))
+                for rule in plan_rules
+            ) if isinstance(plan_rules, list) else False
             schedule_evidence = (
                 metadata.get("schedule") or metadata.get("frequency")
                 or metadata.get("backup_frequency") or metadata.get("rule")
-                or metadata.get("backup_plan_rules") or metadata.get("rules")
+                or rule_schedule
             )
             if not schedule_evidence:
-                findings.append({"asset_id": asset_id, "severity": "medium", "code": "BACKUP_SCHEDULE_NOT_EVIDENCED", "evidence": {"checked_fields": ["schedule", "frequency", "backup_frequency", "rule"]}, "message": "No backup schedule evidence was found in the collected metadata."})
+                findings.append({"asset_id": asset_id, "severity": "medium", "code": "BACKUP_SCHEDULE_NOT_EVIDENCED", "evidence": {"checked_fields": ["schedule", "frequency", "backup_frequency", "rule", "backup_plan_rules"]}, "message": "No backup schedule evidence was found in the collected metadata."})
         encryption_disabled = (
             metadata.get("encrypted") is False
             or metadata.get("is_encrypted") is False
