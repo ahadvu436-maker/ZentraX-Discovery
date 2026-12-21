@@ -1,0 +1,31 @@
+groups:
+  - name: zentrax-discovery
+    rules:
+      - alert: ZentraXHighApiErrorRate
+        expr: sum(rate(zentrax_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(zentrax_http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ZentraX API 5xx rate is above 5%"
+      - alert: ZentraXHighApiLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(zentrax_http_request_duration_seconds_bucket[5m]))) > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ZentraX API p95 latency exceeds 2 seconds"
+      - alert: ZentraXPostgresPoolExhaustion
+        expr: zentrax_postgres_pool_waiting > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requests are waiting for PostgreSQL pool connections"
+      - alert: ZentraXWorkerFailureRate
+        expr: sum(rate(zentrax_worker_jobs_total{outcome="failed"}[10m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ZentraX worker jobs are failing"
