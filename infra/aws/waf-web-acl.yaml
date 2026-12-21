@@ -1,0 +1,103 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Regional AWS WAFv2 protection for the ZentraX Discovery Application Load Balancer.
+  Deploy only after the ALB and security logging destination are provisioned.
+Parameters:
+  LoadBalancerArn:
+    Type: String
+    Description: ARN of the public-facing Application Load Balancer.
+  RateLimitPerFiveMinutes:
+    Type: Number
+    Default: 1200
+    MinValue: 100
+    MaxValue: 20000
+    Description: Per-source-IP request threshold over a rolling five-minute window.
+Resources:
+  WafLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws-waf-logs/zentrax-discovery
+      RetentionInDays: 90
+  DiscoveryWebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: zentrax-discovery-regional
+      Description: Managed threat signatures and shared edge rate control.
+      Scope: REGIONAL
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: true
+        MetricName: ZentraXDiscoveryWebACL
+        SampledRequestsEnabled: false
+      Rules:
+        - Name: AWSManagedCommonRuleSet
+          Priority: 10
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            MetricName: AWSManagedCommonRuleSet
+            SampledRequestsEnabled: false
+        - Name: AWSManagedKnownBadInputs
+          Priority: 20
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesKnownBadInputsRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            MetricName: AWSManagedKnownBadInputs
+            SampledRequestsEnabled: false
+        - Name: AWSManagedSQLi
+          Priority: 30
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesSQLiRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            MetricName: AWSManagedSQLi
+            SampledRequestsEnabled: false
+        - Name: PerIPRateLimit
+          Priority: 40
+          Action:
+            Block: {}
+          Statement:
+            RateBasedStatement:
+              AggregateKeyType: IP
+              Limit: !Ref RateLimitPerFiveMinutes
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            MetricName: ZentraXPerIPRateLimit
+            SampledRequestsEnabled: false
+  WebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      ResourceArn: !Ref LoadBalancerArn
+      WebACLArn: !GetAtt DiscoveryWebAcl.Arn
+  WafLogging:
+    Type: AWS::WAFv2::LoggingConfiguration
+    Properties:
+      ResourceArn: !GetAtt DiscoveryWebAcl.Arn
+      LogDestinationConfigs:
+        - !GetAtt WafLogGroup.Arn
+      RedactedFields:
+        - SingleHeader:
+            Name: authorization
+        - SingleHeader:
+            Name: cookie
+        - SingleHeader:
+            Name: x-api-key
+Outputs:
+  WebAclArn:
+    Description: Regional Web ACL ARN.
+    Value: !GetAtt DiscoveryWebAcl.Arn
