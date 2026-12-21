@@ -137,6 +137,8 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
                 error_code="cloud_discovery_execution_failed",
                 retry=retry, worker_id=worker_id,
             )
+        else:
+            outcome = "lease_lost"
     finally:
         stop_heartbeat.set()
         heartbeat_thread.join(timeout=2)
