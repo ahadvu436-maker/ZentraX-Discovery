@@ -9,6 +9,7 @@ import os
 import sqlite3
 import uuid
 import re
+import hashlib
 from contextvars import ContextVar
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
@@ -56,9 +57,25 @@ async def lifespan(_: FastAPI):
     """Initialize local persistence during application startup."""
     init_db()
     yield
+    if postgres_enabled():
+        from backend.app.postgres_runtime import close_pool
+        close_pool()
 
 
 rate_limiter = FixedWindowRateLimiter(limit=int(os.getenv("ZENTRAX_RATE_LIMIT", "120")), window_seconds=60)
+_postgres_rate_limiter = None
+
+def allow_api_request(key: str) -> bool:
+    global _postgres_rate_limiter
+    if not postgres_enabled():
+        return rate_limiter.allow(key)
+    if _postgres_rate_limiter is None:
+        from backend.app.postgres_rate_limiter import PostgresRateLimiter
+        _postgres_rate_limiter = PostgresRateLimiter(
+            limit=int(os.getenv("ZENTRAX_RATE_LIMIT", "120")),
+            window_seconds=int(os.getenv("ZENTRAX_RATE_WINDOW_SECONDS", "60")),
+        )
+    return _postgres_rate_limiter.allow(key)
 
 app = FastAPI(
     title="ZentraX Discovery API",
@@ -80,8 +97,9 @@ async def isolate_request_tenant_context(request: Request, call_next):
 async def enforce_rate_limit(request: Request, call_next):
     """Apply a per-client fixed-window limit to API routes in this demo process."""
     if request.url.path.startswith("/api/"):
-        client_key = request.client.host if request.client else "unknown"
-        if not rate_limiter.allow(client_key):
+        client_ip = request.client.host if request.client else "unknown"
+        client_key = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+        if not allow_api_request(client_key):
             return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
     return await call_next(request)
 
