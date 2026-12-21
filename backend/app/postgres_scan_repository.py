@@ -23,10 +23,10 @@ class PostgresCloudScanRepository:
         if not self._dsn:
             raise PostgresScanStoreError("ZENTRAX_POSTGRES_DSN is required.")
         try:
-            import psycopg
+            from backend.app.postgres_runtime import pooled_connection
         except ImportError as exc:
-            raise PostgresScanStoreError("PostgreSQL support is not installed.") from exc
-        return psycopg.connect(self._dsn)
+            raise PostgresScanStoreError("PostgreSQL pool support is not installed.") from exc
+        return pooled_connection()
 
     @staticmethod
     def _tenant_uuid(tenant_id: str) -> str:
