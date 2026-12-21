@@ -110,6 +110,8 @@ def login() -> RedirectResponse:
     tenant_id = str(UUID(cfg["ZENTRAX_OIDC_TENANT_ID"]))
     with pooled_connection() as connection:
         _tenant_context(connection, tenant_id)
+        connection.execute("DELETE FROM oidc_login_states WHERE tenant_id=%s AND expires_at <= now()", (tenant_id,))
+        connection.execute("DELETE FROM auth_sessions WHERE tenant_id=%s AND expires_at <= now()", (tenant_id,))
         connection.execute(
             """INSERT INTO oidc_login_states(
                    state_hash,tenant_id,nonce,code_verifier,browser_binding_hash,expires_at
