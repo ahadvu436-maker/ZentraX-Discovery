@@ -46,8 +46,8 @@ class CloudAuthorizationGrant:
             raise CloudAuthorizationError("Authorization validation time must include a timezone.")
         if self.approved_at > current or self.expires_at <= current:
             raise CloudAuthorizationError("The customer authorization grant is not currently valid.")
-        if "inventory.read" not in self.allowed_actions:
-            raise CloudAuthorizationError("The grant does not authorize read-only inventory discovery.")
+        if tuple(self.allowed_actions) != ("inventory.read",):
+            raise CloudAuthorizationError("Cloud discovery grants must authorize read-only inventory only.")
 
         if self.provider == "aws":
             if (not self.account_id or len(self.account_id) != 12
