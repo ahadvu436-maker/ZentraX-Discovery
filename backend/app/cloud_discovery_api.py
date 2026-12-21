@@ -6,6 +6,7 @@ import html
 import io
 import json
 import os
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -14,7 +15,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
-from backend.app.cloud_authorization import CloudAuthorizationError, validate_requested_scope
+from backend.app.cloud_authorization import CloudAuthorizationError, CloudAuthorizationGrant, validate_requested_scope
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository, PostgresCloudJobStoreError
 from backend.app.postgres_scan_repository import PostgresCloudScanRepository, PostgresScanStoreError
 from backend.app.postgres_audit_chain import PostgresAuditChainRepository, PostgresAuditChainError
@@ -27,6 +28,7 @@ from database.postgres_authorization import (
 
 router = APIRouter()
 _CURRENT_ROLE: ContextVar[str | None] = ContextVar("zentrax_cloud_api_role", default=None)
+_CURRENT_USER: ContextVar[str | None] = ContextVar("zentrax_cloud_api_user", default=None)
 
 
 class CloudDiscoveryRequest(BaseModel):
@@ -47,6 +49,42 @@ class CloudDiscoveryRequest(BaseModel):
     @field_validator("regions", "subscription_ids", "project_ids")
     @classmethod
     def unique_nonblank_scope(cls, values: list[str]) -> list[str]:
+        if any(not value or value != value.strip() for value in values):
+            raise ValueError("scope values must be nonblank and unpadded")
+        if len(set(values)) != len(values):
+            raise ValueError("scope values must be unique")
+        return values
+
+
+class CloudAuthorizationGrantRequest(BaseModel):
+    grant_id: str = Field(min_length=1, max_length=200)
+    authorization_reference: str = Field(min_length=1, max_length=200)
+    provider: str = Field(pattern="^(aws|azure|gcp)$")
+    credential_reference: str = Field(min_length=1, max_length=512)
+    approved_by: str = Field(min_length=1, max_length=200)
+    expires_at: datetime
+    account_id: str | None = Field(default=None, min_length=12, max_length=12)
+    regions: list[str] = Field(default_factory=list, max_length=20)
+    subscription_ids: list[str] = Field(default_factory=list, max_length=100)
+    project_ids: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("grant_id", "authorization_reference", "credential_reference", "approved_by")
+    @classmethod
+    def required_values_not_padded(cls, value: str) -> str:
+        if value != value.strip():
+            raise ValueError("grant fields must not contain surrounding whitespace")
+        return value
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_must_be_timezone_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("expires_at must include a timezone")
+        return value
+
+    @field_validator("regions", "subscription_ids", "project_ids")
+    @classmethod
+    def unique_grant_scope(cls, values: list[str]) -> list[str]:
         if any(not value or value != value.strip() for value in values):
             raise ValueError("scope values must be nonblank and unpadded")
         if len(set(values)) != len(values):
@@ -75,6 +113,7 @@ def _tenant_from_key(x_api_key: str | None, request: Request) -> str:
         except TenantAuthenticationError as exc:
             raise HTTPException(status_code=401, detail="A valid tenant API key is required") from exc
         _CURRENT_ROLE.set(None)
+        _CURRENT_USER.set(None)
     else:
         from backend.app.auth.oidc_sessions import resolve_session
         identity = resolve_session(request)
@@ -82,10 +121,110 @@ def _tenant_from_key(x_api_key: str | None, request: Request) -> str:
             raise HTTPException(status_code=401, detail="A valid tenant API key or OIDC session is required")
         tenant_id = identity["tenant_id"]
         _CURRENT_ROLE.set(identity["role"])
+        _CURRENT_USER.set(identity["user_id"])
     try:
         return str(UUID(tenant_id))
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(status_code=403, detail="This cloud-discovery route requires a UUID-backed PostgreSQL tenant.") from exc
+
+
+
+
+def _grant_summary(grant: CloudAuthorizationGrant) -> dict[str, Any]:
+    return {
+        "grant_id": grant.grant_id,
+        "authorization_reference": grant.authorization_reference,
+        "provider": grant.provider,
+        "approved_by": grant.approved_by,
+        "approved_at": grant.approved_at.isoformat(),
+        "expires_at": grant.expires_at.isoformat(),
+        "scope": {
+            "account_id": grant.account_id,
+            "regions": list(grant.regions),
+            "subscription_ids": list(grant.subscription_ids),
+            "project_ids": list(grant.project_ids),
+        },
+        "allowed_actions": list(grant.allowed_actions),
+    }
+
+
+@router.post("/api/v1/cloud-discovery/grants", status_code=201)
+def create_cloud_authorization_grant(
+    payload: CloudAuthorizationGrantRequest,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    grant = CloudAuthorizationGrant(
+        grant_id=payload.grant_id,
+        tenant_id=tenant_id,
+        authorization_reference=payload.authorization_reference,
+        provider=payload.provider,
+        credential_reference=payload.credential_reference,
+        approved_by=payload.approved_by,
+        approved_at=datetime.now(timezone.utc),
+        expires_at=payload.expires_at,
+        account_id=payload.account_id,
+        regions=tuple(payload.regions),
+        subscription_ids=tuple(payload.subscription_ids),
+        project_ids=tuple(payload.project_ids),
+        allowed_actions=("inventory.read",),
+    )
+    try:
+        grant.validate()
+        PostgresCloudAuthorizationRepository().save(
+            grant, actor_user_id=_CURRENT_USER.get()
+        )
+    except CloudAuthorizationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PostgresAuthorizationStoreError as exc:
+        raise HTTPException(status_code=503, detail="Cloud authorization storage is unavailable") from exc
+    except Exception as exc:
+        # Duplicate grant IDs and database constraint violations fail closed.
+        if type(exc).__name__ in {"UniqueViolation", "IntegrityError"}:
+            raise HTTPException(status_code=409, detail="Grant ID already exists") from exc
+        raise
+    return _grant_summary(grant)
+
+
+@router.get("/api/v1/cloud-discovery/grants")
+def list_cloud_authorization_grants(
+    request: Request,
+    limit: int = 100,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    try:
+        grants = PostgresCloudAuthorizationRepository().list(
+            tenant_id=tenant_id, limit=limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Grant limit must be between 1 and 200") from exc
+    except PostgresAuthorizationStoreError as exc:
+        raise HTTPException(status_code=503, detail="Cloud authorization storage is unavailable") from exc
+    return {"grants": [_grant_summary(grant) for grant in grants], "count": len(grants)}
+
+
+@router.delete("/api/v1/cloud-discovery/grants/{grant_id}")
+def revoke_cloud_authorization_grant(
+    grant_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    try:
+        revoked = PostgresCloudAuthorizationRepository().revoke(
+            tenant_id=tenant_id, grant_id=grant_id,
+            actor_user_id=_CURRENT_USER.get(),
+        )
+    except (PostgresAuthorizationStoreError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Cloud authorization storage is unavailable") from exc
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Active cloud authorization grant not found")
+    return {"grant_id": grant_id, "status": "revoked"}
 
 
 @router.post("/api/v1/cloud-discovery", status_code=202)
