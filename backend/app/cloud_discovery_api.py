@@ -547,11 +547,22 @@ def export_persisted_cloud_report_csv(
             asset.get("region") or "",
             json.dumps(asset.get("evidence") or {}, sort_keys=True, default=str),
         ]])
+    for dependency in report["dependencies"]:
+        writer.writerow([_csv_safe_cell(value) for value in [
+            "dependency", dependency.get("source_asset_id") or "",
+            dependency.get("target_asset_id") or "", dependency.get("relation") or "",
+            "", "", json.dumps(dependency.get("evidence") or {}, sort_keys=True, default=str),
+        ]])
     for finding in report["findings"]:
         writer.writerow([_csv_safe_cell(value) for value in [
             "finding", finding["id"], finding.get("code") or "",
             finding.get("severity") or "", "", "",
             json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str),
+        ]])
+    for analysis_name in ("dependency_analysis", "backup_analysis", "risk_analysis"):
+        writer.writerow([_csv_safe_cell(value) for value in [
+            "analysis", analysis_name, "", "", "", "",
+            json.dumps(report.get(analysis_name) or {}, sort_keys=True, default=str),
         ]])
     for error in report["collection_errors"]:
         writer.writerow([_csv_safe_cell(value) for value in ["collection_error", "", error, "", "", "", ""]])
@@ -596,24 +607,83 @@ def export_persisted_cloud_report_pdf(
             styles["BodyText"],
         ),
         Spacer(1, 10),
-        Paragraph("Evidence-backed findings", styles["Heading2"]),
     ]
-    rows = [["Severity", "Finding", "Evidence"]]
-    for finding in report["findings"][:500]:
-        rows.append([
-            safe(finding.get("severity", "info"), 24),
-            safe(finding.get("message") or finding.get("code") or "Finding", 220),
-            safe(json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str), 450),
-        ])
-    table = Table(rows, repeatRows=1, colWidths=[60, 190, 250])
-    table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("FONTSIZE", (0, 0), (-1, -1), 7),
-    ]))
-    story.extend([table, Spacer(1, 10), Paragraph("Collection errors", styles["Heading2"])])
+
+    def add_table(title: str, headers: list[str], values: list[list[Any]],
+                  widths: list[int]) -> None:
+        story.append(Paragraph(safe(title, 100), styles["Heading2"]))
+        data = [[Paragraph(safe(cell, 160), styles["BodyText"]) for cell in headers]]
+        for value_row in values:
+            data.append([
+                Paragraph(safe(cell, 500), styles["BodyText"])
+                for cell in value_row
+            ])
+        table = Table(data, repeatRows=1, colWidths=widths)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ]))
+        story.extend([table, Spacer(1, 10)])
+
+    inventory_rows = [[
+        asset.get("name") or asset.get("resource_id") or "",
+        asset.get("asset_type") or "",
+        asset.get("provider") or "",
+        asset.get("region") or "",
+    ] for asset in report["assets"][:500]]
+    add_table("Infrastructure inventory (first 500 assets)",
+              ["Asset", "Type", "Provider", "Region"], inventory_rows,
+              [170, 110, 75, 105])
+
+    dependency_rows = [[
+        edge.get("source_asset_id") or "",
+        edge.get("target_asset_id") or "",
+        edge.get("relation") or "",
+        json.dumps(edge.get("evidence") or {}, sort_keys=True, default=str),
+    ] for edge in report["dependencies"][:500]]
+    add_table("Dependency mapping (first 500 edges)",
+              ["Source", "Target", "Relationship", "Evidence"], dependency_rows,
+              [100, 100, 80, 180])
+
+    backup = report.get("backup_analysis") or {}
+    story.append(Paragraph("Backup & disaster-recovery assessment", styles["Heading2"]))
+    story.append(Paragraph(
+        f"Backup assets: {backup.get('backup_asset_count', 0)} | "
+        f"Restore-test evidence: {safe(backup.get('restore_test_evidence', 'not_provided'), 80)} | "
+        f"RPO/RTO: {safe(backup.get('rpo_rto_assessment', 'not_assessed'), 180)}",
+        styles["BodyText"],
+    ))
+    story.append(Spacer(1, 8))
+
+    risk = report.get("risk_analysis") or {}
+    story.append(Paragraph("Infrastructure risk assessment", styles["Heading2"]))
+    story.append(Paragraph(
+        f"Findings: {risk.get('finding_count', len(report['findings']))} | "
+        f"Severity counts: {safe(json.dumps(risk.get('severity_counts') or {}, sort_keys=True), 220)}",
+        styles["BodyText"],
+    ))
+    story.append(Spacer(1, 8))
+
+    finding_rows = [[
+        finding.get("severity", "info"),
+        finding.get("message") or finding.get("code") or "Finding",
+        json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str),
+    ] for finding in report["findings"][:500]]
+    add_table("Evidence-backed findings (first 500)",
+              ["Severity", "Finding", "Evidence"], finding_rows,
+              [55, 175, 225])
+
+    dependency_analysis = report.get("dependency_analysis") or {}
+    unresolved = dependency_analysis.get("unresolved_references") or []
+    story.append(Paragraph(
+        f"Unresolved dependency references: {len(unresolved)}",
+        styles["BodyText"],
+    ))
+    story.append(Spacer(1, 8))
+    story.append(Paragraph("Collection errors", styles["Heading2"]))
     for error in report["collection_errors"][:100]:
         story.append(Paragraph(safe(error, 500), styles["BodyText"]))
     story.append(Paragraph("Limitations", styles["Heading2"]))
