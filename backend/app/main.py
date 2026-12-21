@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
 from backend.app.security.rate_limit import FixedWindowRateLimiter
+from monitoring.prometheus_metrics import (HTTP_REQUESTS, HTTP_DURATION, RATE_LIMIT_REJECTIONS, DB_POOL_WAITING, prometheus_payload)
 from dependency_engine.mapper import build_dependency_map
 from backup_discovery.analyzer import analyze_backup_assets
 from risk_analysis.engine import analyze_risks
@@ -95,12 +96,28 @@ async def isolate_request_tenant_context(request: Request, call_next):
 
 
 @app.middleware("http")
+async def collect_http_metrics(request: Request, call_next):
+    import time
+    started = time.perf_counter()
+    status = "500"
+    try:
+        response = await call_next(request)
+        status = str(response.status_code)
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        HTTP_REQUESTS.labels(request.method, route, status).inc()
+        HTTP_DURATION.labels(request.method, route).observe(time.perf_counter() - started)
+
+
+@app.middleware("http")
 async def enforce_rate_limit(request: Request, call_next):
     """Apply a per-client fixed-window limit to API routes in this demo process."""
     if request.url.path.startswith("/api/"):
         client_ip = request.client.host if request.client else "unknown"
         client_key = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
         if not await run_in_threadpool(allow_api_request, client_key):
+            RATE_LIMIT_REJECTIONS.inc()
             return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
     return await call_next(request)
 
@@ -285,6 +302,12 @@ def demo_inventory(scan_id: str, tenant_id: str) -> tuple[list[dict], list[dict]
 def health() -> dict:
     return {"status": "ok", "service": "zentrax-discovery", "version": app.version, "mode": "read-only-demo"}
 
+@app.get("/metrics", include_in_schema=False)
+def metrics_endpoint():
+    payload, media_type = prometheus_payload()
+    return Response(content=payload, media_type=media_type)
+
+
 @app.get("/health/ready")
 def readiness() -> dict:
     """Readiness probe that fails when the configured PostgreSQL runtime is unavailable."""
@@ -294,7 +317,9 @@ def readiness() -> dict:
         from backend.app.postgres_runtime import pooled_connection, pool_health
         with pooled_connection() as connection:
             connection.execute("SELECT 1")
-        return {"status": "ok", "database": "postgresql", "pool": pool_health()}
+        pool = pool_health()
+        DB_POOL_WAITING.set(pool["pool_waiting"])
+        return {"status": "ok", "database": "postgresql", "pool": pool}
     except Exception as exc:
         # Never return DSNs, SQL, or provider exception text to health callers.
         raise HTTPException(status_code=503, detail="PostgreSQL runtime is not ready") from exc
