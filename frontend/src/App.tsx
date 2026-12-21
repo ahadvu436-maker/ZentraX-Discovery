@@ -83,7 +83,7 @@ export default function App() {
   }, []);
 
   const loadSelectedScan = useCallback(async (id: string, key = apiKey, base = apiBase) => {
-    if (!id || !key) return;
+    if (!id) return;
     setLoading(true);
     try {
       const scan = await request<{
@@ -136,7 +136,7 @@ export default function App() {
   }
 
   async function refresh() {
-    if (!apiKey) return;
+    if (!connected) return;
     setLoading(true);
     try {
       await loadScans(apiKey, apiBase);
