@@ -81,9 +81,7 @@ def create_cloud_discovery(
 ) -> dict[str, Any]:
     tenant_id = _tenant_from_key(x_api_key)
     _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
-    # AWS is the only provider with a reviewed tenant-bound server-side identity adapter.
-    if payload.provider != "aws":
-        raise HTTPException(status_code=422, detail="This deployment currently supports AWS cloud jobs only.")
+    # All providers use tenant-bound server-side secret bindings; no client secret is accepted here.
     scope = {
         "account_id": payload.account_id,
         "regions": payload.regions,
@@ -115,7 +113,7 @@ def create_cloud_discovery(
     return {
         **queued,
         "read_only": True,
-        "notice": "The approved AWS inventory job is queued. A tenant-scoped worker must process it.",
+        "notice": "The approved read-only cloud inventory job is queued. A tenant-scoped worker must process it.",
     }
 
 
