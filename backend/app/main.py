@@ -138,9 +138,14 @@ def connect():
             from psycopg.rows import dict_row
         except ImportError as exc:
             raise RuntimeError("Install requirements-cloud.txt for PostgreSQL runtime support.") from exc
-        with psycopg.connect(dsn, row_factory=dict_row) as raw:
-            raw.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
-            yield PostgresCompatConnection(raw)
+        from backend.app.postgres_runtime import pooled_connection
+        with pooled_connection() as raw:
+            raw.row_factory = dict_row
+            try:
+                raw.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                yield PostgresCompatConnection(raw)
+            finally:
+                raw.row_factory = None
         return
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -278,6 +283,20 @@ def demo_inventory(scan_id: str, tenant_id: str) -> tuple[list[dict], list[dict]
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "zentrax-discovery", "version": app.version, "mode": "read-only-demo"}
+
+@app.get("/health/ready")
+def readiness() -> dict:
+    """Readiness probe that fails when the configured PostgreSQL runtime is unavailable."""
+    if not postgres_enabled():
+        return {"status": "ok", "database": "sqlite-development"}
+    try:
+        from backend.app.postgres_runtime import pooled_connection, pool_health
+        with pooled_connection() as connection:
+            connection.execute("SELECT 1")
+        return {"status": "ok", "database": "postgresql", "pool": pool_health()}
+    except Exception as exc:
+        # Never return DSNs, SQL, or provider exception text to health callers.
+        raise HTTPException(status_code=503, detail="PostgreSQL runtime is not ready") from exc
 
 @app.post("/api/v1/scans")
 def create_scan(payload: ScanRequest, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.SCAN_CREATE))) -> dict:
