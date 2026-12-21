@@ -33,6 +33,7 @@ DO $$
 BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zentrax_app') THEN
    GRANT SELECT, INSERT, DELETE ON oidc_login_states TO zentrax_app;
+   GRANT INSERT (tenant_id, user_id, role), UPDATE (role) ON tenant_memberships TO zentrax_app;
    GRANT SELECT, INSERT, UPDATE, DELETE ON auth_sessions TO zentrax_app;
  END IF;
 END $$;
