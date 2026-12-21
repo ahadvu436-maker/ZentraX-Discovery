@@ -26,9 +26,11 @@ from fastapi.responses import RedirectResponse
 
 from backend.app.auth.oidc import OIDCValidationError, verify_oidc_id_token
 from backend.app.postgres_runtime import pooled_connection
+from backend.app.postgres_audit_chain import append_audit_event
 
 router = APIRouter(prefix="/auth/oidc", tags=["authentication"])
 COOKIE_NAME = "__Host-zx_session"
+STATE_COOKIE_NAME = "__Host-zx_oidc_state"
 SESSION_SECONDS = 8 *  60 * 60
 STATE_SECONDS = 5 * 60
 
@@ -48,6 +50,18 @@ def _config() -> dict[str, str]:
     except ValueError as exc:
         raise HTTPException(503, "OIDC issuer, tenant or redirect configuration is invalid") from exc
     return cfg
+
+
+def _expected_browser_origin(cfg: dict[str, str]) -> str:
+    redirect = urllib.parse.urlparse(cfg["ZENTRAX_OIDC_REDIRECT_URI"])
+    return f"{redirect.scheme}://{redirect.netloc}"
+
+
+def _require_same_origin(request: Request, cfg: dict[str, str]) -> None:
+    origin = request.headers.get("origin")
+    fetch_site = request.headers.get("sec-fetch-site", "").lower()
+    if origin != _expected_browser_origin(cfg) or fetch_site == "cross-site":
+        raise HTTPException(403, "Cross-origin browser request rejected")
 
 
 def _https_json(url: str, *, data: bytes | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
@@ -91,14 +105,16 @@ def login() -> RedirectResponse:
     if not isinstance(authorization_endpoint, str) or not authorization_endpoint.startswith("https://"):
         raise HTTPException(502, "OIDC authorization endpoint is invalid")
     state, nonce, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(48)
+    browser_binding = secrets.token_urlsafe(32)
     challenge = _b64(hashlib.sha256(verifier.encode("ascii")).digest())
     tenant_id = str(UUID(cfg["ZENTRAX_OIDC_TENANT_ID"]))
     with pooled_connection() as connection:
         _tenant_context(connection, tenant_id)
         connection.execute(
-            """INSERT INTO oidc_login_states(state_hash,tenant_id,nonce,code_verifier,expires_at)
-               VALUES (%s,%s,%s,%s,now() + (%s * interval '1 second'))""",
-            (_hash(state), tenant_id, nonce, verifier, STATE_SECONDS),
+            """INSERT INTO oidc_login_states(
+                   state_hash,tenant_id,nonce,code_verifier,browser_binding_hash,expires_at
+               ) VALUES (%s,%s,%s,%s,%s,now() + (%s * interval '1 second'))""",
+            (_hash(state), tenant_id, nonce, verifier, _hash(browser_binding), STATE_SECONDS),
         )
     query = urllib.parse.urlencode({
         "client_id": cfg["ZENTRAX_OIDC_CLIENT_ID"],
@@ -107,21 +123,31 @@ def login() -> RedirectResponse:
         "state": state, "nonce": nonce,
         "code_challenge": challenge, "code_challenge_method": "S256",
     })
-    return RedirectResponse(authorization_endpoint + "?" + query, status_code=302)
+    redirect = RedirectResponse(authorization_endpoint + "?" + query, status_code=302)
+    redirect.set_cookie(
+        STATE_COOKIE_NAME, browser_binding, max_age=STATE_SECONDS, httponly=True,
+        secure=True, samesite="lax", path="/",
+    )
+    return redirect
 
 
 @router.get("/callback")
-def callback(code: str, state: str, response: Response) -> Response:
+def callback(code: str, state: str, request: Request) -> Response:
     if not code or len(code) > 4096 or not state or len(state) > 512:
         raise HTTPException(400, "Invalid OIDC callback")
     cfg = _config()
+    browser_binding = request.cookies.get(STATE_COOKIE_NAME)
+    if not browser_binding:
+        raise HTTPException(400, "OIDC browser transaction cookie is missing")
     tenant_id = str(UUID(cfg["ZENTRAX_OIDC_TENANT_ID"]))
     with pooled_connection() as connection:
         _tenant_context(connection, tenant_id)
         row = connection.execute(
             """DELETE FROM oidc_login_states
-               WHERE state_hash=%s AND tenant_id=%s AND expires_at > now()
-               RETURNING nonce, code_verifier""", (_hash(state), tenant_id)
+               WHERE state_hash=%s AND tenant_id=%s
+                 AND browser_binding_hash=%s AND expires_at > now()
+               RETURNING nonce, code_verifier""",
+            (_hash(state), tenant_id, _hash(browser_binding)),
         ).fetchone()
     if not row:
         raise HTTPException(400, "OIDC state is invalid, expired or already used")
@@ -165,13 +191,26 @@ def callback(code: str, state: str, response: Response) -> Response:
         ).fetchone()
         if not membership:
             raise HTTPException(403, "User has no pre-provisioned membership in this tenant")
+        existing_session = request.cookies.get(COOKIE_NAME)
+        if existing_session:
+            connection.execute(
+                "DELETE FROM auth_sessions WHERE token_hash=%s AND tenant_id=%s",
+                (_hash(existing_session), tenant_id),
+            )
         raw_session = secrets.token_urlsafe(48)
-        connection.execute(
+        cursor = connection.execute(
             """INSERT INTO auth_sessions(token_hash,tenant_id,user_id,expires_at)
                VALUES (%s,%s,%s,now() + (%s * interval '1 second'))""",
             (_hash(raw_session), tenant_id, membership[0], SESSION_SECONDS),
         )
+        append_audit_event(
+            cursor, tenant_id=tenant_id, actor_user_id=str(membership[0]),
+            action="auth.oidc_login_succeeded", resource_type="auth_session",
+            resource_id=_hash(raw_session), authorization_reference=None,
+            event_data={"identity_provider": cfg["ZENTRAX_OIDC_ISSUER"]},
+        )
     redirect = RedirectResponse("/", status_code=303)
+    redirect.delete_cookie(STATE_COOKIE_NAME, path="/", secure=True, httponly=True, samesite="lax")
     redirect.set_cookie(
         COOKIE_NAME, raw_session, max_age=SESSION_SECONDS, httponly=True,
         secure=True, samesite="lax", path="/",
@@ -202,15 +241,27 @@ def session_info(request: Request) -> dict[str, Any]:
 
 @router.post("/logout")
 def logout(request: Request) -> Response:
+    cfg = _config()
+    _require_same_origin(request, cfg)
     raw = request.cookies.get(COOKIE_NAME)
     if raw:
-        cfg = _config()
         tenant_id = str(UUID(cfg["ZENTRAX_OIDC_TENANT_ID"]))
         with pooled_connection() as connection:
             _tenant_context(connection, tenant_id)
-            connection.execute("DELETE FROM auth_sessions WHERE token_hash=%s AND tenant_id=%s", (_hash(raw), tenant_id))
+            cursor = connection.execute(
+                "DELETE FROM auth_sessions WHERE token_hash=%s AND tenant_id=%s RETURNING user_id",
+                (_hash(raw), tenant_id),
+            )
+            deleted = cursor.fetchone()
+            if deleted:
+                append_audit_event(
+                    cursor, tenant_id=tenant_id, actor_user_id=str(deleted[0]),
+                    action="auth.oidc_logout", resource_type="auth_session",
+                    resource_id=_hash(raw), authorization_reference=None, event_data={},
+                )
     response = Response(status_code=204)
     response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="lax")
+    response.delete_cookie(STATE_COOKIE_NAME, path="/", secure=True, httponly=True, samesite="lax")
     return response
 
 
@@ -278,6 +329,8 @@ def _validate_role_change(actor_role: str, current_role: str | None, new_role: s
 
 
 def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Request) -> dict[str, str]:
+    cfg = _config()
+    _require_same_origin(request, cfg)
     tenant_id, actor = _require_session_identity(request, Permission.MEMBER_MANAGE)
     try:
         target_user_id = str(UUID(user_id))
@@ -300,8 +353,18 @@ def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Req
             ).fetchone()[0]
             if owners <= 1:
                 raise HTTPException(409, "The tenant must retain at least one owner")
-        connection.execute(
+        cursor = connection.execute(
             "SELECT set_tenant_membership_role(%s, %s, %s)",
             (tenant_id, target_user_id, payload.role.value),
+        )
+        append_audit_event(
+            cursor, tenant_id=tenant_id, actor_user_id=actor["user_id"],
+            action="identity.membership_role_updated",
+            resource_type="tenant_membership", resource_id=target_user_id,
+            authorization_reference=None,
+            event_data={
+                "previous_role": current[0] if current else None,
+                "new_role": payload.role.value,
+            },
         )
     return {"tenant_id": tenant_id, "user_id": target_user_id, "role": payload.role.value}
