@@ -25,3 +25,13 @@ API-key protected route dependencies must be explicitly switched to resolve_sess
 before browser sessions authorize product API calls. Do not treat successful
 login alone as proof that every API route uses database-backed RBAC. Deploy only
 behind HTTPS; configure a CSRF/origin policy for state-changing browser API calls.
+
+## Tenant membership administration
+
+After a user has been pre-provisioned in `users` and linked to the configured
+OIDC issuer/subject, an authenticated owner or admin can call
+`GET /auth/oidc/members` to list user IDs and roles, and
+`PUT /auth/oidc/members/{user_id}/role` with `{"role":"analyst"}` (or another
+supported role) to change a membership. Only an owner may assign the owner
+role, and the last owner cannot be demoted. Membership changes are stored in
+PostgreSQL and take effect on the next request.
