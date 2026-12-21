@@ -172,7 +172,7 @@ def main() -> None:
     metrics_port = int(os.getenv("ZENTRAX_WORKER_METRICS_PORT", "8001"))
     if metrics_port > 0:
         from prometheus_client import start_http_server
-        start_http_server(metrics_port, addr=os.getenv("ZENTRAX_WORKER_METRICS_BIND", "0.0.0.0"))
+        start_http_server(metrics_port, addr=os.getenv("ZENTRAX_WORKER_METRICS_BIND", "127.0.0.1"))
     while True:
         processed_any = False
         for tenant_id in tenant_ids:
