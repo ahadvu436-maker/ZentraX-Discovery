@@ -44,6 +44,9 @@ class FakeClient:
     def get_bucket_policy_status(self, Bucket):
         return {"PolicyStatus": {"IsPublic": True}}
 
+    def get_bucket_location(self, Bucket):
+        return {"LocationConstraint": "us-east-1"}
+
     def get_bucket_acl(self, Bucket):
         return {"Grants": [{
             "Grantee": {"Type": "Group",
@@ -164,6 +167,7 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     assert by_type["compute_instance"]["observed"]["security_group_ids"] == ["sg-demo"]
     assert by_type["database_instance"]["observed"]["storage_encrypted"] is True
     assert by_type["storage_bucket"]["resource_id"] == "arn:aws:s3:::demo-bucket"
+    assert by_type["storage_bucket"]["region"] == "us-east-1"
     assert by_type["storage_bucket"]["observed"]["publicly_accessible"] is True
     assert by_type["storage_bucket"]["observed"]["acl_public"] is True
     assert by_type["storage_bucket"]["observed"]["blocks_public_access"] is False
