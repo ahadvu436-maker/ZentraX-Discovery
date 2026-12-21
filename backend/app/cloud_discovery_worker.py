@@ -12,6 +12,7 @@ from database.postgres_authorization import PostgresCloudAuthorizationRepository
 from backend.app.postgres_scan_repository import PostgresCloudScanRepository
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
 from backend.app.server_cloud_credentials import ServerSideCloudCredentialResolver
+from monitoring.prometheus_metrics import WORKER_JOBS, WORKER_JOB_DURATION
 
 
 def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
@@ -40,6 +41,8 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
 
     heartbeat_thread = threading.Thread(target=heartbeat, daemon=True)
     heartbeat_thread.start()
+    started = time.monotonic()
+    outcome = "failed"
     try:
         scope = job["scope"]
         result = run_persisted_authorized_cloud_discovery(
@@ -54,6 +57,7 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
             project_ids=tuple(scope.get("project_ids") or ()),
         )
         if jobs.is_cancelled(tenant_id=tenant_id, job_id=job["job_id"]):
+            outcome = "cancelled"
             return True
         if lease_lost.is_set() or not jobs.renew_lease(
             tenant_id=tenant_id, job_id=job["job_id"], worker_id=worker_id
@@ -69,6 +73,7 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
             tenant_id=tenant_id, job_id=job["job_id"],
             scan_id=job["scan_id"], status=status, worker_id=worker_id,
         )
+        outcome = status
     except Exception:
         if not lease_lost.is_set():
             retry = job["attempts"] < job["max_attempts"]
@@ -81,6 +86,8 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
     finally:
         stop_heartbeat.set()
         heartbeat_thread.join(timeout=2)
+        WORKER_JOBS.labels(outcome).inc()
+        WORKER_JOB_DURATION.observe(time.monotonic() - started)
     return True
 
 
