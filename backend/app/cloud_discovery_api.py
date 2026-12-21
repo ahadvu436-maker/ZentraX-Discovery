@@ -1,6 +1,9 @@
 """Authenticated API for enqueueing tenant-approved cloud discovery jobs."""
 from __future__ import annotations
 
+import csv
+import html
+import io
 import json
 import os
 from typing import Any
@@ -251,3 +254,214 @@ def verify_cloud_discovery_external_audit_anchor(
         )
     except AuditAnchorError as exc:
         raise HTTPException(status_code=503, detail="External audit anchor verification is unavailable") from exc
+
+
+@router.get("/api/v1/cloud-discovery/scans")
+def list_cloud_discovery_scans(
+    request: Request,
+    limit: int = 50,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.SCAN_READ)
+    try:
+        scans = PostgresCloudScanRepository().list_scans(
+            tenant_id=tenant_id, limit=limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Scan limit must be between 1 and 100") from exc
+    except PostgresScanStoreError as exc:
+        raise HTTPException(status_code=503, detail="Persisted cloud scan history is unavailable") from exc
+    return {"scans": scans, "count": len(scans)}
+
+
+def _load_completed_cloud_report(tenant_id: str, scan_id: str) -> dict[str, Any]:
+    try:
+        report = PostgresCloudScanRepository().get_scan(
+            tenant_id=tenant_id, scan_id=scan_id
+        )
+    except (PostgresScanStoreError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Persisted cloud scan results are unavailable") from exc
+    if report is None:
+        raise HTTPException(status_code=404, detail="Cloud scan not found")
+    if report.get("status") in {"queued", "running"}:
+        raise HTTPException(status_code=409, detail="Cloud scan has not reached a reportable state")
+    return report
+
+
+@router.get("/api/v1/cloud-discovery/scans/{scan_id}/analysis/dependencies")
+def get_persisted_dependency_analysis(
+    scan_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.SCAN_READ)
+    report = _load_completed_cloud_report(tenant_id, scan_id)
+    return report.get("dependency_analysis") or {
+        "nodes": [], "edges": [], "unresolved_references": [],
+        "blast_radius": {}, "limitations": report.get("limitations", []),
+    }
+
+
+@router.get("/api/v1/cloud-discovery/scans/{scan_id}/analysis/backup")
+def get_persisted_backup_analysis(
+    scan_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.SCAN_READ)
+    report = _load_completed_cloud_report(tenant_id, scan_id)
+    return report.get("backup_analysis") or {
+        "backup_asset_count": 0, "findings": [],
+        "restore_test_evidence": "not_provided",
+        "rpo_rto_assessment": "not_assessed_without_customer_targets_and_timestamps",
+        "limitations": report.get("limitations", []),
+    }
+
+
+@router.get("/api/v1/cloud-discovery/scans/{scan_id}/analysis/risks")
+def get_persisted_risk_analysis(
+    scan_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.SCAN_READ)
+    report = _load_completed_cloud_report(tenant_id, scan_id)
+    return report.get("risk_analysis") or {
+        "finding_count": len(report.get("findings", [])),
+        "severity_counts": {}, "findings": report.get("findings", []),
+        "method": "persisted_deterministic_rules",
+        "limitations": report.get("limitations", []),
+    }
+
+
+@router.get("/api/v1/cloud-discovery/scans/{scan_id}/report")
+def get_persisted_cloud_report(
+    scan_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.REPORT_READ)
+    scan = _load_completed_cloud_report(tenant_id, scan_id)
+    return {
+        "product": "ZentraX Discovery",
+        "report_version": "1.0",
+        "scan": {
+            key: scan.get(key)
+            for key in ("scan_id", "status", "authorization_reference", "scope",
+                        "created_at", "started_at", "completed_at")
+        },
+        "summary": scan.get("summary", {}),
+        "assets": scan.get("assets", []),
+        "dependencies": scan.get("dependencies", []),
+        "findings": scan.get("findings", []),
+        "dependency_analysis": scan.get("dependency_analysis", {}),
+        "backup_analysis": scan.get("backup_analysis", {}),
+        "risk_analysis": scan.get("risk_analysis", {}),
+        "collection_errors": scan.get("collection_errors", []),
+        "limitations": scan.get("limitations", []),
+    }
+
+
+@router.get("/api/v1/cloud-discovery/scans/{scan_id}/report.csv")
+def export_persisted_cloud_report_csv(
+    scan_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> Response:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.REPORT_READ)
+    report = get_persisted_cloud_report(scan_id, request, x_api_key)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["record_type", "id", "name_or_code", "type_or_severity",
+                     "provider", "region", "evidence"])
+    for asset in report["assets"]:
+        writer.writerow(["asset", asset["id"], asset.get("name") or "",
+                         asset.get("asset_type") or "", asset.get("provider") or "",
+                         asset.get("region") or "",
+                         json.dumps(asset.get("evidence") or {}, sort_keys=True, default=str)])
+    for finding in report["findings"]:
+        writer.writerow(["finding", finding["id"], finding.get("code") or "",
+                         finding.get("severity") or "", "", "",
+                         json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str)])
+    for error in report["collection_errors"]:
+        writer.writerow(["collection_error", "", str(error), "", "", "", ""])
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.csv"'},
+    )
+
+
+@router.get("/api/v1/cloud-discovery/scans/{scan_id}/report.pdf")
+def export_persisted_cloud_report_pdf(
+    scan_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+) -> Response:
+    tenant_id = _tenant_from_key(x_api_key, request)
+    _require_permission(tenant_id, Permission.REPORT_READ)
+    report = get_persisted_cloud_report(scan_id, request, x_api_key)
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    def safe(value: Any, limit: int = 500) -> str:
+        return html.escape(str(value)[:limit], quote=False)
+
+    output = io.BytesIO()
+    styles = getSampleStyleSheet()
+    scan = report["scan"]
+    summary = report["summary"]
+    story = [
+        Paragraph("ZentraX Discovery Cloud Assessment", styles["Title"]),
+        Spacer(1, 10),
+        Paragraph(f"Scan: {safe(scan_id, 128)} · Status: {safe(scan.get('status'), 32)}",
+                  styles["Heading2"]),
+        Paragraph(
+            f"Assets: {summary.get('asset_count', 0)} | "
+            f"Dependencies: {summary.get('dependency_count', 0)} | "
+            f"Findings: {summary.get('finding_count', 0)}",
+            styles["BodyText"],
+        ),
+        Spacer(1, 10),
+        Paragraph("Evidence-backed findings", styles["Heading2"]),
+    ]
+    rows = [["Severity", "Finding", "Evidence"]]
+    for finding in report["findings"][:500]:
+        rows.append([
+            safe(finding.get("severity", "info"), 24),
+            safe(finding.get("message") or finding.get("code") or "Finding", 220),
+            safe(json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str), 450),
+        ])
+    table = Table(rows, repeatRows=1, colWidths=[60, 190, 250])
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("FONTSIZE", (0, 0), (-1, -1), 7),
+    ]))
+    story.extend([table, Spacer(1, 10), Paragraph("Collection errors", styles["Heading2"])])
+    for error in report["collection_errors"][:100]:
+        story.append(Paragraph(safe(error, 500), styles["BodyText"]))
+    story.append(Paragraph("Limitations", styles["Heading2"]))
+    for limitation in report["limitations"][:100]:
+        story.append(Paragraph(safe(limitation, 500), styles["BodyText"]))
+    story.append(Paragraph(
+        "This report is read-only collected evidence, not a security certification "
+        "or proof of successful recovery.", styles["Italic"]
+    ))
+    SimpleDocTemplate(output, pagesize=letter, title="ZentraX Discovery Cloud Assessment").build(story)
+    return Response(
+        content=output.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'},
+    )
