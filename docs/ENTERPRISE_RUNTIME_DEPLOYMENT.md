@@ -77,25 +77,26 @@ notifications still require deployment-side controls.
 
 This deployment configuration is production-oriented scaffolding, not proof
 that every product feature is enterprise-ready. Before onboarding customers,
-validate actual customer-cloud discovery for AWS/Azure/GCP, five-service
-persistence and report retrieval, tenant isolation under concurrency,
-OIDC authorization-code flow/SSO and database-backed user RBAC end-to-end,
-worker retry/cancellation/recovery under process termination, alert delivery,
-backup restore, security testing and load testing in a controlled staging
-environment. The OIDC module currently validates ID tokens against trusted
-JWKS but does not yet provide a complete browser login/session flow. The demo
-scan API still uses synthetic inventory and must not be represented as live
-cloud discovery. CI uses mocked provider clients; it is not live validation
-against customer AWS, Azure or GCP accounts.
+validate actual customer-cloud discovery for AWS/Azure/GCP, tenant isolation
+under concurrency, OIDC authorization-code flow/SSO and database-backed user
+RBAC end-to-end, worker retry/cancellation/recovery under process termination,
+alert delivery, backup restore, security testing and load testing in a
+controlled staging environment. The OIDC module now includes browser login,
+PKCE, browser-bound state, server-side sessions and database-backed membership
+roles. Real identity-provider round-trip, MFA policy and identity lifecycle
+acceptance remain deployment gates. The legacy demo scan API uses synthetic
+inventory and must not be represented as live cloud discovery. CI provider
+tests use mocked clients; they are not live validation against customer cloud
+accounts.
 
 ## Browser OIDC login and database-backed roles
 
 Configure the OIDC values in `.env` and follow `docs/OIDC_SESSION_SETUP.md`.
 The login routes are mounted at `/auth/oidc`. Pre-provision users and their
-tenant membership rows; no role is assigned by an external token. Main API
-routes resolve browser-session roles from PostgreSQL. The separate cloud
-discovery API still requires an explicit review before treating browser SSO as
-its authentication mechanism.
+tenant membership rows; no role is assigned by an external token. The
+PostgreSQL membership role is resolved for authenticated requests. The
+configured issuer and tenant are deployment-wide; deploy separate instances
+when separate issuer/tenant configurations are required.
 
 ## Prometheus and Alertmanager deployment
 
