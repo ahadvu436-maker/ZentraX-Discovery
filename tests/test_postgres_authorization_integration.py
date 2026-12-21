@@ -305,3 +305,45 @@ def test_real_postgres_tenant_memberships_are_row_level_isolated():
     assert membership_repo.list_members(tenant_id=tenant_b) == [
         {"user_id": user_b, "role": "viewer"}
     ]
+
+
+def test_real_postgres_reclaims_worker_job_after_expired_lease():
+    """A worker process crash is modeled by expiring its persisted heartbeat lease."""
+    from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
+
+    tenant_id = "11111111-1111-4111-8111-111111111111"
+    jobs = PostgresCloudJobRepository(dsn=DSN)
+    queued = jobs.enqueue(
+        tenant_id=tenant_id,
+        grant_id="worker-crash-recovery-test",
+        authorization_reference="CI-WORKER-RECOVERY",
+        provider="aws",
+        scope={"account_id": "123456789012", "regions": ["us-east-1"]},
+        max_attempts=3,
+    )
+    try:
+        first_claim = jobs.claim_next(tenant_id=tenant_id, worker_id="ci-worker-before-crash")
+        assert first_claim is not None
+        assert first_claim["job_id"] == queued["job_id"]
+        assert first_claim["attempts"] == 1
+
+        with psycopg.connect(ADMIN_DSN) as admin:
+            admin.execute(
+                """UPDATE cloud_discovery_jobs
+                   SET locked_at=now() - interval '11 minutes'
+                   WHERE id=%s""",
+                (queued["job_id"],),
+            )
+
+        recovered = jobs.claim_next(tenant_id=tenant_id, worker_id="ci-worker-after-restart")
+        assert recovered is not None
+        assert recovered["job_id"] == queued["job_id"]
+        assert recovered["attempts"] == 2
+
+        state = jobs.get(tenant_id=tenant_id, job_id=queued["job_id"])
+        assert state is not None
+        assert state["status"] == "running"
+        assert state["attempts"] == 2
+    finally:
+        with psycopg.connect(ADMIN_DSN) as admin:
+            admin.execute("DELETE FROM scans WHERE id=%s", (queued["scan_id"],))
