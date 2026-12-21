@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.cloud_authorization import CloudAuthorizationError, validate_requested_scope
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository, PostgresCloudJobStoreError
+from backend.app.postgres_scan_repository import PostgresCloudScanRepository, PostgresScanStoreError
 from backend.app.postgres_audit_chain import PostgresAuditChainRepository, PostgresAuditChainError
 from backend.app.audit_anchor import (AuditAnchorError, PostgresAuditAnchorRepository, S3ObjectLockAnchorStore, verify_latest_external_anchor)
 from backend.app.security.rbac import Permission, authorize, AuthorizationError
@@ -115,6 +116,24 @@ def create_cloud_discovery(
         "read_only": True,
         "notice": "The approved read-only cloud inventory job is queued. A tenant-scoped worker must process it.",
     }
+
+
+@router.get("/api/v1/cloud-discovery/scans/{scan_id}")
+def get_cloud_discovery_scan(
+    scan_id: str,
+    x_api_key: str | None = Header(default=None),
+) -> dict[str, Any]:
+    tenant_id = _tenant_from_key(x_api_key)
+    _require_permission(tenant_id, Permission.SCAN_READ)
+    try:
+        report = PostgresCloudScanRepository().get_scan(
+            tenant_id=tenant_id, scan_id=scan_id
+        )
+    except (PostgresScanStoreError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Persisted cloud scan results are unavailable") from exc
+    if report is None:
+        raise HTTPException(status_code=404, detail="Cloud scan not found")
+    return report
 
 
 @router.get("/api/v1/cloud-discovery/jobs/{job_id}")
