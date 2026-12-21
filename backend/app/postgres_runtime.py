@@ -56,7 +56,7 @@ def pool_health() -> dict[str, int | str]:
     pool = get_pool()
     stats = pool.get_stats()
     return {
-        "status": "ok" if stats.get("pool_size", 0) >= stats.get("pool_available", 0) else "ok",
+        "status": "ok",
         "pool_size": int(stats.get("pool_size", 0)),
         "pool_available": int(stats.get("pool_available", 0)),
         "pool_waiting": int(stats.get("requests_waiting", 0)),
