@@ -16,8 +16,10 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Install test runner
+        run: python -m pip install pytest
       - name: Run staging preflight unit tests
-        run: pytest -q tests/test_staging_preflight.py
+        run: python -m pytest -q tests/test_staging_preflight.py
       - name: Verify preflight command fails closed without staging secrets
         run: |
           if python scripts/staging_preflight.py; then
