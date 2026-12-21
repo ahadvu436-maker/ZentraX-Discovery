@@ -35,7 +35,7 @@ uvicorn backend.app.main:app --reload
 pytest -q
 ```
 
-For a local demo, see [docs/LOCAL_DEMO.md](docs/LOCAL_DEMO.md). For PostgreSQL and worker deployment, see [docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md](docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md). OIDC configuration is documented in [docs/OIDC_SESSION_SETUP.md](docs/OIDC_SESSION_SETUP.md).
+For a local demo, see [docs/LOCAL_DEMO.md](docs/LOCAL_DEMO.md). For PostgreSQL and worker deployment, see [docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md](docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md). OIDC configuration is documented in [docs/OIDC_SESSION_SETUP.md](docs/OIDC_SESSION_SETUP.md). Use [docs/STAGING_ACCEPTANCE_RUNBOOK.md](docs/STAGING_ACCEPTANCE_RUNBOOK.md) to execute and record customer-authorized staging gates.
 
 ## Production readiness boundary
 

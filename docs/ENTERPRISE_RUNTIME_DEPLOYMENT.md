@@ -13,8 +13,11 @@
 Copy `.env.enterprise.example` to an untracked `.env` and populate values
 through your deployment secret manager. Do not commit the populated file.
 The API and worker must use a restricted runtime DSN, not a database owner or
-superuser. The worker is tenant-scoped; deploy one worker service per tenant
-until a reviewed multi-tenant scheduler is implemented.
+superuser. The worker supports an explicit, bounded tenant UUID allowlist via
+`ZENTRAX_WORKER_TENANT_IDS` (or the legacy single-tenant variable). Configure
+only tenants approved for this worker deployment; multiple worker replicas may
+share the allowlist because PostgreSQL row locks and `SKIP LOCKED` coordinate
+claims. Do not use a privileged cross-tenant tenant-enumeration query.
 
 Apply all migrations in order using the migration role, including
 `database/migrations/008_runtime_operations.sql` and
