@@ -64,6 +64,9 @@ def analyze_risks(assets: Iterable[dict[str, Any]], dependency_map: dict[str, An
                 and (
                     item["protocol"] in {"-1", "all"}
                     or (
+                        item["from_port"] is None and item["to_port"] is None
+                    )
+                    or (
                         item["from_port"] is not None
                         and item["to_port"] is not None
                         and any(item["from_port"] <= port <= item["to_port"] for port in admin_ports)
