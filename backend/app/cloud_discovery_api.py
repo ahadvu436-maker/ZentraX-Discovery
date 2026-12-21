@@ -130,6 +130,26 @@ def _tenant_from_key(x_api_key: str | None, request: Request) -> str:
 
 
 
+def _append_cloud_audit_event(
+    tenant_id: str, action: str, resource_id: str,
+    authorization_reference: str | None = None,
+    event_data: dict[str, Any] | None = None,
+) -> None:
+    from backend.app.postgres_audit_chain import append_audit_event
+    from backend.app.postgres_runtime import pooled_connection
+
+    with pooled_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+            append_audit_event(
+                cursor, tenant_id=tenant_id, actor_user_id=_CURRENT_USER.get(),
+                action=action, resource_type="cloud_scan_report",
+                resource_id=resource_id,
+                authorization_reference=authorization_reference,
+                event_data=event_data or {},
+            )
+
+
 def _require_session_origin(request: Request, x_api_key: str | None) -> None:
     # API keys are supplied explicitly in headers and are not ambient browser credentials.
     # Cookie-authenticated mutations must pass the OIDC configured-origin check.
@@ -499,6 +519,11 @@ def get_persisted_cloud_report(
     tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.REPORT_READ)
     scan = _load_completed_cloud_report(tenant_id, scan_id)
+    _append_cloud_audit_event(
+        tenant_id, "cloud_discovery.report_viewed", scan_id,
+        scan.get("authorization_reference"),
+        {"format": "json"},
+    )
     return {
         "product": "ZentraX Discovery",
         "report_version": "1.0",
@@ -536,6 +561,10 @@ def export_persisted_cloud_report_csv(
     tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.REPORT_READ)
     report = get_persisted_cloud_report(scan_id, request, x_api_key)
+    _append_cloud_audit_event(
+        tenant_id, "cloud_discovery.report_exported", scan_id,
+        report["scan"].get("authorization_reference"), {"format": "csv"},
+    )
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow(["record_type", "id", "name_or_code", "type_or_severity",
@@ -582,6 +611,10 @@ def export_persisted_cloud_report_pdf(
     tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.REPORT_READ)
     report = get_persisted_cloud_report(scan_id, request, x_api_key)
+    _append_cloud_audit_event(
+        tenant_id, "cloud_discovery.report_exported", scan_id,
+        report["scan"].get("authorization_reference"), {"format": "pdf"},
+    )
 
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import letter
