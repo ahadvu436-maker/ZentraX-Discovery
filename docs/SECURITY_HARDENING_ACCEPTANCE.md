@@ -5,8 +5,8 @@ This document is an implementation and verification checklist, not a claim of ce
 ## Automated checks added
 
 - CodeQL Advanced Security analysis for Python and JavaScript/TypeScript on pushes, pull requests and a weekly schedule, using the extended and quality query suites.
-- Dependency Review on pull requests; fail when a proposed dependency introduces a High or Critical vulnerability.
 - Dependabot proposals for Python, frontend npm dependencies and GitHub Actions.
+- Dependency Review is not currently enabled: the first workflow attempt failed because GitHub Dependency Graph is disabled for this repository. Enable Dependency Graph under repository Settings → Security analysis before adding a blocking Dependency Review gate. No dependency-vulnerability conclusion is inferred from that failed run.
 
 The existing Bandit, pip-audit and Gitleaks workflow remains in place. A green workflow means only that the configured checks completed successfully for that revision.
 
