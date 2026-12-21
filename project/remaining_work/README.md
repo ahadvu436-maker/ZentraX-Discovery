@@ -1,6 +1,6 @@
 # ZentraX Discovery — Current delivery register
 
-> Source of truth: the current `main` branch. Last reconciled against commit `a0217bb7d7379f7da90cabf641b8264c57b506ea` on 2026-12-21. This register separates repository implementation from live customer validation and production acceptance.
+> Source of truth: the current `main` branch. Last reconciled against commit `83c741fa8f50ebcb4e958221f58deb1a8c7f3720` on 2026-12-21. This register separates repository implementation from live customer validation and production acceptance.
 
 ## Product scope — five MVP services
 
@@ -19,7 +19,7 @@
 - [x] Explicit-resource-reference dependency mapping is integrated into persisted scan analysis.
 - [x] Unresolved references remain visible rather than being guessed.
 - [x] Tenant-scoped dependency analysis API and report evidence are present.
-- [ ] Build the interactive dashboard topology graph and evidence drill-down.
+- [x] Build an interactive dashboard topology graph with node selection, blast-radius counts, unresolved references and evidence limitations.
 - [ ] Expand provider relationship coverage and test large graphs, cycles and incomplete metadata under realistic workloads.
 - [ ] Continue to distinguish observed, inferred and unknown relationships.
 
@@ -49,6 +49,7 @@
 - [x] Backend CSV and PDF report endpoints are integrated.
 - [ ] Build full interactive dependency topology, richer typed analysis views and progress/error/retry presentation.
 - [ ] Add complete organization, user, invitation, role and access lifecycle UI.
+- [x] Add typed risk/backup summary cards and scan-specific analysis state; allow the audit panel to load for OIDC sessions.
 - [ ] Complete browser security, accessibility and pilot-customer acceptance.
 
 ## Shared platform and enterprise readiness

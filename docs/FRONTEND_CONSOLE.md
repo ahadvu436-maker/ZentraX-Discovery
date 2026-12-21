@@ -38,7 +38,7 @@ Grant provisioning and tenant membership administration are not yet exposed as c
 ## Known limitations
 
 - Exposure intelligence and historical exposure screens have no live data source and remain explicitly unavailable.
-- Dependency and backup analysis are currently presented as structured response data; a full interactive topology graph and advanced evidence drill-down remain unfinished.
+- Dependency analysis now includes an interactive, keyboard-selectable topology view with node details, blast-radius counts, unresolved references and explicit graph limitations. Risk and backup screens show structured summary cards with expandable evidence.
 - The console has no complete organization/user administration, invitation, deactivation or MFA policy UI.
 - Scan creation queues a job; customer staging must verify real provider execution, progress, retries, cancellation and error visibility.
 - The UI is early access and still needs browser security, accessibility, usability and customer acceptance review.
