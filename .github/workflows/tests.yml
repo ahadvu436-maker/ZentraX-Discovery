@@ -32,6 +32,7 @@ jobs:
         run: |
           docker run --rm --entrypoint=/bin/promtool -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v2.54.1 check config /etc/prometheus/prometheus.yml
           docker run --rm --entrypoint=/bin/promtool -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v2.54.1 check rules /etc/prometheus/alerts.yml
+          docker run --rm --entrypoint=/bin/amtool -v "$PWD/monitoring:/etc/alertmanager:ro" prom/alertmanager:v0.27.0 check-config /etc/alertmanager/alertmanager.yml
       - name: Run live ASI:One provider smoke test
         if: ${{ env.ASI_ONE_API_KEY != '' }}
         run: pytest -q tests/test_asi_live_provider.py
