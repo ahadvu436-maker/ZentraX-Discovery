@@ -39,21 +39,46 @@ in `monitoring/alerts.yml`. Configure Alertmanager receiver endpoints,
 credentials, routing and escalation in the deployment environment. See
 `docs/MONITORING_ALERTING.md`.
 
+## Tenant-bound cloud identity bindings
+
+Populate `ZENTRAX_CLOUD_IDENTITY_BINDINGS` through the deployment secret
+manager. Each entry must uniquely bind a tenant UUID, provider and opaque
+credential reference. The customer request never contains a cloud secret.
+
+- AWS: `role_arn` and `external_id_secret_arn`; the worker reads the external
+  ID from Secrets Manager and assumes the customer role with STS.
+- Azure: `azure_tenant_id`, `azure_client_id` and `client_secret_arn`;
+  the referenced secret contains the service-principal client secret.
+- GCP: `service_account_secret_arn`; the referenced secret contains the
+  service-account JSON key. The adapter requests the cloud-platform read-only
+  OAuth scope.
+
+The ZentraX workload identity needs least-privilege
+`secretsmanager:GetSecretValue` access to only the configured secret ARNs.
+Customer-side IAM/RBAC grants must be read-only and scoped to the approved
+subscription, project or account. Do not use broad owner/editor roles.
+
 ## Secret rotation
 
-AWS customer credential secrets are fetched at the `AWSCURRENT` stage for
-each job. Rotate both the secret and corresponding customer trust policy.
-Rotate the PostgreSQL DSN in the secret manager and roll API/worker processes
-so new pool connections use the rotated credential. Never bake secrets into
-the image.
+All provider secrets are fetched at the `AWSCURRENT` stage for each job.
+Rotate the secret value and the corresponding customer trust/service-principal
+or service-account policy. Rotate the PostgreSQL DSN in the secret manager and
+roll API/worker processes so new pool connections use the rotated credential.
+Never bake secrets into the image. This is secret re-resolution on each job,
+not an automated rotation orchestrator; expiry, revocation and rotation
+notifications still require deployment-side controls.
 
 ## Important readiness boundary
 
 This deployment configuration is production-oriented scaffolding, not proof
 that every product feature is enterprise-ready. Before onboarding customers,
-validate actual customer-cloud discovery, five-service persistence and report
-retrieval, tenant isolation under concurrency, OIDC/SSO and RBAC end-to-end,
+validate actual customer-cloud discovery for AWS/Azure/GCP, five-service
+persistence and report retrieval, tenant isolation under concurrency,
+OIDC authorization-code flow/SSO and database-backed user RBAC end-to-end,
 worker retry/cancellation/recovery under process termination, alert delivery,
 backup restore, security testing and load testing in a controlled staging
-environment. The demo scan API still uses synthetic inventory and must not be
-represented as live cloud discovery.
+environment. The OIDC module currently validates ID tokens against trusted
+JWKS but does not yet provide a complete browser login/session flow. The demo
+scan API still uses synthetic inventory and must not be represented as live
+cloud discovery. CI uses mocked provider clients; it is not live validation
+against customer AWS, Azure or GCP accounts.
