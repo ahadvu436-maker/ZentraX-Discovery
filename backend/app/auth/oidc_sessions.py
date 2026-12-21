@@ -19,6 +19,9 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from backend.app.security.rbac import Permission, Role, authorize, AuthorizationError
 from fastapi.responses import RedirectResponse
 
 from backend.app.auth.oidc import OIDCValidationError, verify_oidc_id_token
@@ -230,3 +233,68 @@ def resolve_session(request: Request) -> dict[str, str] | None:
     if not row:
         return None
     return {"user_id": row[0], "tenant_id": tenant_id, "role": row[1]}
+
+
+class MembershipRoleUpdate(BaseModel):
+    role: Role
+
+
+def _require_session_identity(request: Request, permission: Permission) -> tuple[str, dict[str, str]]:
+    identity = resolve_session(request)
+    if not identity:
+        raise HTTPException(401, "An authenticated OIDC session is required")
+    try:
+        authorize(identity["role"], permission)
+    except AuthorizationError as exc:
+        raise HTTPException(403, "Insufficient membership-management permission") from exc
+    return identity["tenant_id"], identity
+
+
+@router.get("/members")
+def list_tenant_members(request: Request) -> dict[str, Any]:
+    tenant_id, _ = _require_session_identity(request, Permission.MEMBER_MANAGE)
+    with pooled_connection() as connection:
+        _tenant_context(connection, tenant_id)
+        rows = connection.execute(
+            """SELECT m.user_id::text, u.email, u.display_name, m.role
+               FROM tenant_memberships m JOIN users u ON u.id=m.user_id
+               WHERE m.tenant_id=%s ORDER BY u.email""", (tenant_id,)
+        ).fetchall()
+    return {"members": [
+        {"user_id": row[0], "email": row[1], "display_name": row[2], "role": row[3]}
+        for row in rows
+    ]}
+
+
+@router.put("/members/{user_id}/role")
+def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Request) -> dict[str, str]:
+    tenant_id, actor = _require_session_identity(request, Permission.MEMBER_MANAGE)
+    try:
+        target_user_id = str(UUID(user_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(422, "User ID must be a UUID") from exc
+    if payload.role == Role.OWNER and actor["role"] != Role.OWNER.value:
+        raise HTTPException(403, "Only an owner may assign the owner role")
+    with pooled_connection() as connection:
+        _tenant_context(connection, tenant_id)
+        exists = connection.execute("SELECT 1 FROM users WHERE id=%s", (target_user_id,)).fetchone()
+        if not exists:
+            raise HTTPException(404, "User does not exist")
+        current = connection.execute(
+            "SELECT role FROM tenant_memberships WHERE tenant_id=%s AND user_id=%s",
+            (tenant_id, target_user_id),
+        ).fetchone()
+        if current and current[0] == Role.OWNER.value and payload.role != Role.OWNER:
+            owners = connection.execute(
+                "SELECT count(*) FROM tenant_memberships WHERE tenant_id=%s AND role='owner'",
+                (tenant_id,),
+            ).fetchone()[0]
+            if owners <= 1:
+                raise HTTPException(409, "The tenant must retain at least one owner")
+        connection.execute(
+            """INSERT INTO tenant_memberships(tenant_id,user_id,role)
+               VALUES (%s,%s,%s)
+               ON CONFLICT (tenant_id,user_id) DO UPDATE SET role=EXCLUDED.role""",
+            (tenant_id, target_user_id, payload.role.value),
+        )
+    return {"tenant_id": tenant_id, "user_id": target_user_id, "role": payload.role.value}
