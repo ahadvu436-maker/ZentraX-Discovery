@@ -187,8 +187,8 @@ def cancel_cloud_discovery_job(
 
 @router.get("/api/v1/cloud-discovery/audit/events")
 def list_cloud_discovery_audit_events(
-    limit: int = 100,
     request: Request,
+    limit: int = 100,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     tenant_id = _tenant_from_key(x_api_key, request)
@@ -219,8 +219,8 @@ def verify_cloud_discovery_audit_chain(
 
 @router.get("/api/v1/cloud-discovery/audit/anchors")
 def list_cloud_discovery_audit_anchors(
-    limit: int = 50,
     request: Request,
+    limit: int = 50,
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     tenant_id = _tenant_from_key(x_api_key, request)
