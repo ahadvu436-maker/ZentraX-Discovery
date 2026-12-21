@@ -80,13 +80,9 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
             scan_id=scan_id,
             provider="aws",
             scope={"account_id": "123456789012", "regions": ["us-east-1"]},
-            result=result,
+            result=result, job_id=claimed["job_id"], worker_id="ci-worker",
         )
         assert status == "succeeded"
-        jobs.complete(
-            tenant_id=tenant_id, job_id=claimed["job_id"],
-            scan_id=scan_id, status=status, worker_id="ci-worker",
-        )
 
         report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
         assert report is not None
