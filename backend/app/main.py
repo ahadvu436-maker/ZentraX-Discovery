@@ -58,8 +58,9 @@ def postgres_enabled() -> bool:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Initialize local persistence during application startup."""
-    init_db()
+    """Initialize SQLite only for local demo mode; production uses PostgreSQL migrations."""
+    if not postgres_enabled():
+        init_db()
     yield
     if postgres_enabled():
         from backend.app.postgres_runtime import close_pool
@@ -84,7 +85,7 @@ def allow_api_request(key: str) -> bool:
 app = FastAPI(
     title="ZentraX Discovery API",
     version="0.1.0",
-    description="Read-only infrastructure inventory and resilience gap assessment. Demo data only; customer connectors require explicit authorization.",
+    description="Read-only cloud infrastructure discovery and resilience assessment. Live provider scans require a tenant-owned authorization grant and server-side credentials; legacy /api/v1/scans routes are synthetic demo data.",
     lifespan=lifespan,
 )
 app.include_router(oidc_router)
