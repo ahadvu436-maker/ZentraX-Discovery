@@ -25,10 +25,10 @@ class PostgresCloudJobRepository:
         if not self._dsn:
             raise PostgresCloudJobStoreError("ZENTRAX_POSTGRES_DSN is required.")
         try:
-            import psycopg
+            from backend.app.postgres_runtime import pooled_connection
         except ImportError as exc:
-            raise PostgresCloudJobStoreError("PostgreSQL support is not installed.") from exc
-        return psycopg.connect(self._dsn)
+            raise PostgresCloudJobStoreError("PostgreSQL pool support is not installed.") from exc
+        return pooled_connection()
 
     @staticmethod
     def _tenant_id(value: str) -> str:
@@ -175,6 +175,46 @@ class PostgresCloudJobRepository:
                 "created_at": row[6].isoformat(), "updated_at": row[7].isoformat(),
                 "completed_at": row[8].isoformat() if row[8] else None}
 
+    def is_cancelled(self, *, tenant_id: str, job_id: str) -> bool:
+        tenant_id = self._tenant_id(tenant_id)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    "SELECT status='cancelled' FROM cloud_discovery_jobs WHERE tenant_id=%s AND id=%s",
+                    (tenant_id, str(UUID(job_id))),
+                )
+                row = cur.fetchone()
+        return bool(row and row[0])
+
+    def cancel(self, *, tenant_id: str, job_id: str, actor_reference: str = "tenant-request") -> bool:
+        """Cancel a queued/running job; worker checks this cooperatively before persisting results."""
+        tenant_id = self._tenant_id(tenant_id)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                self._set_tenant(cur, tenant_id)
+                cur.execute(
+                    """UPDATE cloud_discovery_jobs SET status='cancelled', locked_at=NULL,
+                    worker_id=NULL, last_error='cancelled_by_tenant', completed_at=now(), updated_at=now()
+                    WHERE tenant_id=%s AND id=%s AND status IN ('queued','running')
+                    RETURNING scan_id""",
+                    (tenant_id, str(UUID(job_id))),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    return False
+                cur.execute(
+                    "UPDATE scans SET status='cancelled', completed_at=now() WHERE tenant_id=%s AND id=%s AND status IN ('queued','running')",
+                    (tenant_id, row[0]),
+                )
+                append_audit_event(
+                    cur, tenant_id=tenant_id, action="cloud_discovery.job_cancelled",
+                    resource_type="cloud_discovery_job", resource_id=str(UUID(job_id)),
+                    authorization_reference=actor_reference,
+                    event_data={"scan_id": str(row[0])},
+                )
+        return True
+
     def complete(self, *, tenant_id: str, job_id: str, scan_id: str, status: str, worker_id: str) -> None:
         tenant_id = self._tenant_id(tenant_id)
         if status not in {"succeeded", "partial"}:
@@ -211,7 +251,7 @@ class PostgresCloudJobRepository:
                 self._set_tenant(cur, tenant_id)
                 cur.execute(
                     """UPDATE cloud_discovery_jobs
-                    SET status=%s, available_at=now() + interval '30 seconds',
+                    SET status=%s, available_at=now() + (LEAST(900, (30 * power(2, GREATEST(attempts - 1, 0)))) * interval '1 second'),
                         locked_at=NULL, worker_id=NULL, last_error=%s, updated_at=now(),
                         completed_at=CASE WHEN %s THEN NULL ELSE now() END
                     WHERE tenant_id=%s AND id=%s AND scan_id=%s AND worker_id=%s AND status='running'""",
