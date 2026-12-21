@@ -18,7 +18,7 @@ until a reviewed multi-tenant scheduler is implemented.
 
 Apply all migrations in order using the migration role, including
 `database/migrations/008_runtime_operations.sql` and
-`database/migrations/009_cloud_scan_analysis.sql`.
+`database/migrations/009_cloud_scan_analysis.sql`, `010_oidc_sessions.sql`, `011_persisted_service_assessments.sql` and `012_oidc_browser_binding.sql`.
 
 ## Run API and worker
 
