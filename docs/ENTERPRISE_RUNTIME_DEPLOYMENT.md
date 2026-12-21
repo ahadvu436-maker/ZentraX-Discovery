@@ -83,3 +83,21 @@ JWKS but does not yet provide a complete browser login/session flow. The demo
 scan API still uses synthetic inventory and must not be represented as live
 cloud discovery. CI uses mocked provider clients; it is not live validation
 against customer AWS, Azure or GCP accounts.
+
+## Browser OIDC login and database-backed roles
+
+Configure the OIDC values in `.env` and follow `docs/OIDC_SESSION_SETUP.md`.
+The login routes are mounted at `/auth/oidc`. Pre-provision users and their
+tenant membership rows; no role is assigned by an external token. Main API
+routes resolve browser-session roles from PostgreSQL. The separate cloud
+discovery API still requires an explicit review before treating browser SSO as
+its authentication mechanism.
+
+## Prometheus and Alertmanager deployment
+
+The enterprise compose file now includes Prometheus and Alertmanager. Set all
+SMTP variables in the deployment secret manager before starting the stack.
+Prometheus/Alertmanager ports are internal-only in this compose file. Validate
+delivery in staging by triggering a controlled test alert and confirming both
+receipt and resolved notification. CI config validation does not prove SMTP
+delivery.
