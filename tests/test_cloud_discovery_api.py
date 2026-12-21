@@ -124,3 +124,53 @@ def test_cloud_scan_creation_uses_scan_create_permission_not_security_configurat
         assert error.value.status_code == 403
     finally:
         _CURRENT_ROLE.reset(token)
+
+
+def test_persisted_csv_and_pdf_exports_include_all_service_evidence(monkeypatch):
+    from starlette.requests import Request
+    from backend.app import cloud_discovery_api as api
+
+    report = {
+        "scan": {"status": "succeeded"},
+        "summary": {"asset_count": 1, "dependency_count": 1, "finding_count": 1},
+        "assets": [{
+            "id": "asset-1", "resource_id": "i-1", "name": "web",
+            "asset_type": "compute_instance", "provider": "aws",
+            "region": "us-east-1", "evidence": {"state": "running"},
+        }],
+        "dependencies": [{
+            "source_asset_id": "asset-1", "target_asset_id": "vpc-1",
+            "relation": "network", "evidence": {"source": "vpc_id"},
+        }],
+        "findings": [{
+            "id": "finding-1", "code": "PUBLIC_INGRESS_CIDR",
+            "severity": "high", "message": "Public ingress rule",
+            "evidence": {"cidr": "0.0.0.0/0"},
+        }],
+        "dependency_analysis": {"edges": [{"source": "i-1", "target": "vpc-1"}],
+                                "unresolved_references": []},
+        "backup_analysis": {"backup_asset_count": 1,
+                            "restore_test_evidence": "not_provided",
+                            "rpo_rto_assessment": "not_assessed"},
+        "risk_analysis": {"finding_count": 1, "severity_counts": {"high": 1}},
+        "collection_errors": [],
+        "limitations": ["Fixture report only."],
+    }
+    monkeypatch.setattr(api, "_tenant_from_key", lambda *_args: "11111111-1111-4111-8111-111111111111")
+    monkeypatch.setattr(api, "_require_permission", lambda *_args: None)
+    monkeypatch.setattr(api, "_load_completed_cloud_report", lambda *_args: report)
+    request = Request({
+        "type": "http", "headers": [], "method": "GET",
+        "path": "/api/v1/cloud-discovery/scans/scan-1/report.csv",
+        "query_string": b"", "server": ("test", 443), "scheme": "https",
+    })
+
+    csv_response = api.export_persisted_cloud_report_csv("scan-1", request, None)
+    csv_text = csv_response.body.decode("utf-8")
+    assert "dependency" in csv_text
+    assert "backup_analysis" in csv_text
+    assert "risk_analysis" in csv_text
+
+    pdf_response = api.export_persisted_cloud_report_pdf("scan-1", request, None)
+    assert pdf_response.media_type == "application/pdf"
+    assert pdf_response.body.startswith(b"%PDF")
