@@ -1,4 +1,4 @@
-from backend.app.cloud_discovery_api import CloudDiscoveryRequest
+from backend.app.cloud_discovery_api import CloudAuthorizationGrantRequest, CloudDiscoveryRequest
 
 
 def test_cloud_discovery_request_accepts_only_explicit_provider_scope():
@@ -65,3 +65,43 @@ def test_cloud_report_csv_cells_neutralize_spreadsheet_formulas():
     assert _csv_safe_cell("  +SUM(A1:A2)").startswith("'")
     assert _csv_safe_cell("@cmd") == "'@cmd"
     assert _csv_safe_cell("ordinary-resource-id") == "ordinary-resource-id"
+
+
+def test_cloud_grant_request_requires_timezone_aware_expiry_and_explicit_scope():
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    from pydantic import ValidationError
+
+    grant = CloudAuthorizationGrantRequest(
+        grant_id="grant-aws-001",
+        authorization_reference="CUSTOMER-APPROVAL-001",
+        provider="aws",
+        credential_reference="vault://tenant/aws-readonly",
+        approved_by="customer-admin",
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        account_id="123456789012",
+        regions=["us-east-1"],
+    )
+    assert grant.provider == "aws"
+    assert grant.regions == ["us-east-1"]
+
+    with pytest.raises(ValidationError):
+        CloudAuthorizationGrantRequest(
+            grant_id="grant-aws-002",
+            authorization_reference="CUSTOMER-APPROVAL-002",
+            provider="aws",
+            credential_reference="vault://tenant/aws-readonly",
+            approved_by="customer-admin",
+            expires_at=datetime.now() + timedelta(hours=1),
+            account_id="123456789012",
+            regions=["us-east-1"],
+        )
+
+
+def test_main_api_registers_cloud_authorization_grant_lifecycle_routes():
+    from backend.app.main import app
+
+    paths = app.openapi()["paths"]
+    assert paths["/api/v1/cloud-discovery/grants"]["post"]["responses"]["201"]
+    assert "get" in paths["/api/v1/cloud-discovery/grants"]
+    assert "delete" in paths["/api/v1/cloud-discovery/grants/{grant_id}"]
