@@ -134,3 +134,23 @@ def test_state_changing_oidc_routes_reject_cross_origin_requests():
     with pytest.raises(HTTPException) as error:
         oidc_sessions._require_same_origin(cross_origin, cfg)
     assert error.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://issuer.example/.well-known/openid-configuration",
+        "https://user:password@issuer.example/.well-known/openid-configuration",
+        "https://127.0.0.1/.well-known/openid-configuration",
+        "https://[::1]/.well-known/openid-configuration",
+        "https://issuer.example/.well-known/openid-configuration#fragment",
+    ],
+)
+def test_oidc_json_fetch_rejects_unsafe_provider_urls_before_network(monkeypatch, url):
+    def unexpected_network_call(*_args, **_kwargs):
+        raise AssertionError("unsafe OIDC URL must be rejected before network access")
+
+    monkeypatch.setattr(oidc_sessions.httpx, "stream", unexpected_network_call)
+    with pytest.raises(HTTPException) as error:
+        oidc_sessions._https_json(url)
+    assert error.value.status_code == 502
