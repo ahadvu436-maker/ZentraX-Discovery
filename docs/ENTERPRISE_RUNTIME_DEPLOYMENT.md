@@ -101,3 +101,27 @@ Prometheus/Alertmanager ports are internal-only in this compose file. Validate
 delivery in staging by triggering a controlled test alert and confirming both
 receipt and resolved notification. CI config validation does not prove SMTP
 delivery.
+
+## Live cloud validation and secret rotation acceptance
+
+Do not run these drills against a production customer without written scope
+approval. Use dedicated AWS, Azure and GCP test tenants/projects with read-only
+permissions, a narrow allow-listed resource scope and a designated operator.
+
+For each provider: create a tenant-bound credential binding in the deployment
+secret manager; run a discovery job; verify provider identity/account metadata,
+inventory completeness and partial-error reporting; verify the scan report is
+persisted and retrievable; confirm a second tenant cannot read the job or report;
+then revoke the grant and confirm new jobs fail closed. Record provider,
+environment, scope, timestamp, job/scan IDs, test result and approver. CI mocks
+are not substitutes for these real-account drills.
+
+For secret rotation: record the current secret version identifier (never its
+value), publish the replacement version, promote it to AWSCURRENT, launch a new
+job and verify it authenticates using the new credential, then revoke the old
+credential and verify the old identity cannot be used. Repeat for Azure and
+GCP secret values stored in the configured secret manager. For PostgreSQL DSN
+rotation, update the secret and roll API/worker processes; verify readiness and
+a tenant-scoped read/write transaction before revoking the old database login.
+Capture evidence and rollback steps. This repository re-resolves provider
+secrets per job but does not itself rotate credentials or orchestrate rollout.
