@@ -77,13 +77,14 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
         report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
         assert report is not None
         assert report["summary"] == {
-            "asset_count": 3, "dependency_count": 1, "finding_count": 3
+            "asset_count": 3, "dependency_count": 1, "finding_count": 4
         }
         assert report["status"] == "succeeded"
         assert report["dependencies"][0]["relation"] == "depends_on"
         codes = {finding["code"] for finding in report["findings"]}
         assert "PUBLICLY_ACCESSIBLE_ASSET" in codes
         assert "BACKUP_ENCRYPTION_NOT_EVIDENCED" in codes
+        assert "UNENCRYPTED_ASSET" in codes
         assert "BACKUP_RECOVERY_POINT_UNHEALTHY" in codes
     finally:
         with psycopg.connect(ADMIN_DSN) as admin:
