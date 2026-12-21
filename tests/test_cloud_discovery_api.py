@@ -105,3 +105,22 @@ def test_main_api_registers_cloud_authorization_grant_lifecycle_routes():
     assert paths["/api/v1/cloud-discovery/grants"]["post"]["responses"]["201"]
     assert "get" in paths["/api/v1/cloud-discovery/grants"]
     assert "delete" in paths["/api/v1/cloud-discovery/grants/{grant_id}"]
+
+
+def test_cloud_scan_creation_uses_scan_create_permission_not_security_configuration():
+    import pytest
+    from fastapi import HTTPException
+    from backend.app.cloud_discovery_api import _CURRENT_ROLE, _require_permission
+    from backend.app.security.rbac import Permission
+
+    token = _CURRENT_ROLE.set("analyst")
+    try:
+        _require_permission("11111111-1111-4111-8111-111111111111", Permission.SCAN_CREATE)
+        with pytest.raises(HTTPException) as error:
+            _require_permission(
+                "11111111-1111-4111-8111-111111111111",
+                Permission.SECURITY_CONFIGURE,
+            )
+        assert error.value.status_code == 403
+    finally:
+        _CURRENT_ROLE.reset(token)
