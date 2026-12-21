@@ -153,6 +153,7 @@ def login() -> RedirectResponse:
         "redirect_uri": cfg["ZENTRAX_OIDC_REDIRECT_URI"],
         "state": state, "nonce": nonce,
         "code_challenge": challenge, "code_challenge_method": "S256",
+        "max_age": "0",
     })
     redirect = RedirectResponse(authorization_endpoint + "?" + query, status_code=302)
     redirect.set_cookie(
