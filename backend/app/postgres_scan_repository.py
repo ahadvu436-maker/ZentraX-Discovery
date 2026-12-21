@@ -6,6 +6,8 @@ import os
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
+from backend.app.postgres_audit_chain import append_audit_event
+
 
 class PostgresScanStoreError(RuntimeError):
     """Raised when durable scan persistence is unavailable."""
@@ -97,7 +99,8 @@ class PostgresCloudScanRepository:
 
     def complete_queued_scan(self, *, tenant_id: str, scan_id: str,
                              provider: str, scope: dict[str, Any],
-                             result: dict[str, Any]) -> str:
+                             result: dict[str, Any], job_id: str | None = None,
+                             worker_id: str | None = None) -> str:
         """Persist inventory, explicit dependency edges and evidence-backed findings atomically."""
         from backup_discovery.analyzer import analyze_backup_assets
         from dependency_engine.mapper import build_dependency_map
@@ -113,6 +116,18 @@ class PostgresCloudScanRepository:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                if (job_id is None) != (worker_id is None):
+                    raise ValueError("job_id and worker_id must be supplied together.")
+                if job_id is not None and worker_id is not None:
+                    job_id = str(UUID(job_id))
+                    cursor.execute(
+                        """SELECT status, worker_id FROM cloud_discovery_jobs
+                           WHERE tenant_id=%s AND id=%s AND scan_id=%s FOR UPDATE""",
+                        (tenant_id, job_id, scan_id),
+                    )
+                    job_row = cursor.fetchone()
+                    if job_row is None or job_row[0] != "running" or job_row[1] != worker_id:
+                        raise PostgresScanStoreError("Worker no longer owns this cloud discovery job.")
                 cursor.execute(
                     "SELECT status FROM scans WHERE tenant_id=%s AND id=%s FOR UPDATE",
                     (tenant_id, scan_id),
@@ -210,6 +225,24 @@ class PostgresCloudScanRepository:
                     )
                     persisted_findings += 1
 
+                if job_id is not None and worker_id is not None:
+                    cursor.execute(
+                        """UPDATE cloud_discovery_jobs
+                           SET status=%s, updated_at=now(), completed_at=now(),
+                               locked_at=NULL, worker_id=NULL, last_error=NULL
+                           WHERE tenant_id=%s AND id=%s AND scan_id=%s
+                             AND status='running' AND worker_id=%s""",
+                        (status, tenant_id, job_id, scan_id, worker_id),
+                    )
+                    if cursor.rowcount != 1:
+                        raise PostgresScanStoreError("Job state changed before atomic scan completion.")
+                    append_audit_event(
+                        cursor, tenant_id=tenant_id,
+                        action="cloud_discovery.job_" + status,
+                        resource_type="cloud_discovery_job", resource_id=job_id,
+                        authorization_reference=None,
+                        event_data={"scan_id": scan_id, "worker_id": worker_id},
+                    )
                 cursor.execute(
                     """UPDATE scans
                        SET status=%s, completed_at=now(),
@@ -218,7 +251,7 @@ class PostgresCloudScanRepository:
                            risk_analysis=%s::jsonb,
                            collection_errors=%s::jsonb,
                            limitations=%s::jsonb
-                       WHERE tenant_id=%s AND id=%s""",
+                       WHERE tenant_id=%s AND id=%s AND status='running'""",
                     (
                         status,
                         json.dumps(dependency_map, sort_keys=True, default=str),
@@ -229,6 +262,8 @@ class PostgresCloudScanRepository:
                         tenant_id, scan_id,
                     ),
                 )
+                if cursor.rowcount != 1:
+                    raise PostgresScanStoreError("Scan state changed before atomic completion.")
         return status
 
     def get_scan(self, *, tenant_id: str, scan_id: str) -> dict[str, Any] | None:
