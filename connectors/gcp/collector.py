@@ -80,6 +80,7 @@ class GcpDiscoveryCollector:
                             "asset_type": asset_type,
                             "state": str(getattr(item, "state", "")),
                             "additional_attributes": additional,
+                            "references": _extract_references(additional),
                             "ip_permissions": _normalized_firewall_rules(additional),
                         },
                         "evidence_source": "cloudasset.search_all_resources",
@@ -102,6 +103,54 @@ class GcpDiscoveryCollector:
                 "Collection errors or missing records do not prove resource absence.",
             ],
         }
+
+
+
+
+_REFERENCE_KEYS = {
+    "network", "subnetwork", "sourceinstance", "targetinstance",
+    "attacheddisk", "disk", "networkurl", "subnetworkurl",
+    "backupvault", "backupplan", "sourceresource",
+}
+
+
+def _canonical_reference(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    prefix = "https://www.googleapis.com/compute/v1/"
+    if value.startswith(prefix):
+        return "//compute.googleapis.com/" + value[len(prefix):]
+    if value.startswith("//") and ".googleapis.com/" in value:
+        return value
+    return None
+
+
+def _extract_references(attributes: Any) -> list[str]:
+    """Extract only explicit provider resource links from known reference fields."""
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                normalized_key = "".join(char for char in str(key).lower() if char.isalnum())
+                if normalized_key in _REFERENCE_KEYS:
+                    if isinstance(child, list):
+                        for item in child:
+                            reference = _canonical_reference(item)
+                            if reference:
+                                found.add(reference)
+                    else:
+                        reference = _canonical_reference(child)
+                        if reference:
+                            found.add(reference)
+                if isinstance(child, (dict, list)):
+                    walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(attributes)
+    return sorted(found)
 
 
 
