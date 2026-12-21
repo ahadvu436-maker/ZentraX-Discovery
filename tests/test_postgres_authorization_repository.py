@@ -113,7 +113,7 @@ def test_get_returns_none_for_missing_or_revoked_grant():
 
 
 def test_revoke_is_tenant_scoped_and_reports_whether_row_changed():
-    repo, cursor = repository_for(FakeCursor(("grant-001",)))
+    repo, cursor = repository_for(FakeCursor(("grant-001", "CUSTOMER-AUTH-001")))
     assert repo.revoke(tenant_id="11111111-1111-4111-8111-111111111111", grant_id="grant-001") is True
     query, params = cursor.calls[1]
     assert "WHERE tenant_id = %s AND grant_id = %s" in query
