@@ -130,6 +130,15 @@ def _tenant_from_key(x_api_key: str | None, request: Request) -> str:
 
 
 
+def _require_session_origin(request: Request, x_api_key: str | None) -> None:
+    # API keys are supplied explicitly in headers and are not ambient browser credentials.
+    # Cookie-authenticated mutations must pass the OIDC configured-origin check.
+    if x_api_key:
+        return
+    from backend.app.auth.oidc_sessions import _config, _require_same_origin
+    _require_same_origin(request, _config())
+
+
 def _grant_summary(grant: CloudAuthorizationGrant) -> dict[str, Any]:
     return {
         "grant_id": grant.grant_id,
@@ -156,6 +165,7 @@ def create_cloud_authorization_grant(
 ) -> dict[str, Any]:
     tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    _require_session_origin(request, x_api_key)
     grant = CloudAuthorizationGrant(
         grant_id=payload.grant_id,
         tenant_id=tenant_id,
@@ -215,6 +225,7 @@ def revoke_cloud_authorization_grant(
 ) -> dict[str, Any]:
     tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    _require_session_origin(request, x_api_key)
     try:
         revoked = PostgresCloudAuthorizationRepository().revoke(
             tenant_id=tenant_id, grant_id=grant_id,
@@ -234,7 +245,8 @@ def create_cloud_discovery(
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     tenant_id = _tenant_from_key(x_api_key, request)
-    _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    _require_permission(tenant_id, Permission.SCAN_CREATE)
+    _require_session_origin(request, x_api_key)
     # All providers use tenant-bound server-side secret bindings; no client secret is accepted here.
     scope = {
         "account_id": payload.account_id,
@@ -314,7 +326,8 @@ def cancel_cloud_discovery_job(
     x_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     tenant_id = _tenant_from_key(x_api_key, request)
-    _require_permission(tenant_id, Permission.SECURITY_CONFIGURE)
+    _require_permission(tenant_id, Permission.SCAN_CREATE)
+    _require_session_origin(request, x_api_key)
     try:
         cancelled = PostgresCloudJobRepository().cancel(
             tenant_id=tenant_id, job_id=job_id,
