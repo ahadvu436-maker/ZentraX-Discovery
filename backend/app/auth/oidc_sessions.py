@@ -256,12 +256,12 @@ def list_tenant_members(request: Request) -> dict[str, Any]:
     with pooled_connection() as connection:
         _tenant_context(connection, tenant_id)
         rows = connection.execute(
-            """SELECT m.user_id::text, u.email, u.display_name, m.role
-               FROM tenant_memberships m JOIN users u ON u.id=m.user_id
-               WHERE m.tenant_id=%s ORDER BY u.email""", (tenant_id,)
+            """SELECT m.user_id::text, m.role
+               FROM tenant_memberships m
+               WHERE m.tenant_id=%s ORDER BY m.user_id""", (tenant_id,)
         ).fetchall()
     return {"members": [
-        {"user_id": row[0], "email": row[1], "display_name": row[2], "role": row[3]}
+        {"user_id": row[0], "role": row[1]}
         for row in rows
     ]}
 
