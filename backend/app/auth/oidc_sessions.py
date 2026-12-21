@@ -268,7 +268,7 @@ def session_info(request: Request) -> dict[str, Any]:
             """SELECT u.id::text, m.role, s.expires_at
                FROM auth_sessions s JOIN users u ON u.id=s.user_id
                JOIN tenant_memberships m ON m.user_id=u.id AND m.tenant_id=s.tenant_id
-               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now() AND m.is_active=TRUE AND m.is_active=TRUE""",
+               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now() AND m.is_active=TRUE""",
             (_hash(raw), tenant_id),
         ).fetchone()
     if not row:
@@ -315,7 +315,7 @@ def resolve_session(request: Request) -> dict[str, str] | None:
             """SELECT u.id::text, m.role FROM auth_sessions s
                JOIN users u ON u.id=s.user_id
                JOIN tenant_memberships m ON m.user_id=u.id AND m.tenant_id=s.tenant_id
-               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now()""",
+               WHERE s.token_hash=%s AND s.tenant_id=%s AND s.expires_at > now() AND m.is_active=TRUE""",
             (_hash(raw), tenant_id),
         ).fetchone()
     if not row:
@@ -368,7 +368,6 @@ def list_tenant_members(request: Request) -> dict[str, Any]:
     ]}
 
 
-@router.put("/members/{user_id}/role")
 def _validate_role_change(actor_role: str, current_role: str | None, new_role: str) -> None:
     """Allow only owners/admins to manage roles; reserve owner privileges for owners."""
     if actor_role not in {Role.OWNER.value, Role.ADMIN.value}:
@@ -379,6 +378,7 @@ def _validate_role_change(actor_role: str, current_role: str | None, new_role: s
         raise HTTPException(403, "Only an owner may change an owner's role")
 
 
+@router.put("/members/{user_id}/role")
 def update_member_role(user_id: str, payload: MembershipRoleUpdate, request: Request) -> dict[str, str]:
     cfg = _config()
     _require_same_origin(request, cfg)
@@ -449,11 +449,6 @@ def update_member_status(user_id: str, payload: MembershipStatusUpdate,
             "SELECT set_tenant_membership_active(%s, %s, %s)",
             (tenant_id, target_user_id, payload.is_active),
         )
-        if not payload.is_active:
-            connection.execute(
-                "DELETE FROM auth_sessions WHERE tenant_id=%s AND user_id=%s",
-                (tenant_id, target_user_id),
-            )
         append_audit_event(
             cursor, tenant_id=tenant_id, actor_user_id=actor["user_id"],
             action="identity.membership_activated" if payload.is_active else "identity.membership_deactivated",
