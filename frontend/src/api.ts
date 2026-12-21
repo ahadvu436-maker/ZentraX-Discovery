@@ -42,6 +42,7 @@ export async function request<T>(
 ): Promise<T> {
   const response = await fetch(`${apiBase.replace(/\/$/, "")}${path}`, {
     ...options,
+    credentials: "include",
     headers: {
       Accept: "application/json",
       "X-API-Key": apiKey,
@@ -64,7 +65,7 @@ export async function downloadReport(
 ): Promise<void> {
   const response = await fetch(
     `${apiBase.replace(/\/$/, "")}/api/v1/cloud-discovery/scans/${encodeURIComponent(scanId)}/report.${format}`,
-    { headers: { "X-API-Key": apiKey } }
+    { credentials: "include", headers: { "X-API-Key": apiKey } }
   );
   if (!response.ok) throw new ApiError(`Report export failed (${response.status})`, response.status);
   const blob = await response.blob();
