@@ -1,6 +1,7 @@
 """Single-tenant worker for durable read-only cloud discovery jobs."""
 from __future__ import annotations
 
+import logging
 import os
 import socket
 import threading
@@ -13,6 +14,8 @@ from backend.app.postgres_scan_repository import PostgresCloudScanRepository
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
 from backend.app.server_cloud_credentials import ServerSideCloudCredentialResolver
 from monitoring.prometheus_metrics import WORKER_JOBS, WORKER_JOB_DURATION
+
+logger = logging.getLogger(__name__)
 
 
 def configured_tenant_ids() -> tuple[str, ...]:
@@ -49,10 +52,21 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
                     tenant_id=tenant_id, job_id=job["job_id"], worker_id=worker_id
                 ):
                     lease_lost.set()
+                    logger.warning(
+                        "cloud_discovery_worker_lease_lost",
+                        extra={"tenant_id": tenant_id, "job_id": job["job_id"], "scan_id": job["scan_id"]},
+                    )
                     return
-            except Exception:
+            except Exception as exc:
                 # A transient DB outage must not silently extend a lease.
                 lease_lost.set()
+                logger.warning(
+                    "cloud_discovery_worker_heartbeat_failed",
+                    extra={
+                        "tenant_id": tenant_id, "job_id": job["job_id"],
+                        "scan_id": job["scan_id"], "error_type": type(exc).__name__,
+                    },
+                )
                 return
 
     heartbeat_thread = threading.Thread(target=heartbeat, daemon=True)
@@ -74,11 +88,20 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
         )
         if jobs.is_cancelled(tenant_id=tenant_id, job_id=job["job_id"]):
             outcome = "cancelled"
+            logger.info(
+                "cloud_discovery_job_cancelled",
+                extra={"tenant_id": tenant_id, "job_id": job["job_id"], "scan_id": job["scan_id"]},
+            )
             return True
         if lease_lost.is_set() or not jobs.renew_lease(
             tenant_id=tenant_id, job_id=job["job_id"], worker_id=worker_id
         ):
             lease_lost.set()
+            outcome = "lease_lost"
+            logger.warning(
+                "cloud_discovery_worker_lease_lost_before_commit",
+                extra={"tenant_id": tenant_id, "job_id": job["job_id"], "scan_id": job["scan_id"]},
+            )
             return True
 
         status = PostgresCloudScanRepository().complete_queued_scan(
@@ -90,7 +113,22 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
             scan_id=job["scan_id"], status=status, worker_id=worker_id,
         )
         outcome = status
-    except Exception:
+        logger.info(
+            "cloud_discovery_job_completed",
+            extra={
+                "tenant_id": tenant_id, "job_id": job["job_id"],
+                "scan_id": job["scan_id"], "provider": job["provider"], "status": status,
+            },
+        )
+    except Exception as exc:
+        logger.error(
+            "cloud_discovery_job_execution_failed",
+            extra={
+                "tenant_id": tenant_id, "job_id": job["job_id"],
+                "scan_id": job["scan_id"], "provider": job["provider"],
+                "error_type": type(exc).__name__,
+            },
+        )
         if not lease_lost.is_set():
             retry = job["attempts"] < job["max_attempts"]
             jobs.fail(
