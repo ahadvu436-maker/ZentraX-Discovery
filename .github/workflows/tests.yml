@@ -179,3 +179,28 @@ jobs:
         run: npm run typecheck
       - name: Build frontend
         run: npm run build
+
+
+  project-archive:
+    if: always()
+    needs: [pytest, postgres-integration, disaster-recovery-integration, frontend-build]
+    runs-on: ubuntu-latest
+    env:
+      ARCHIVE_NAME: ZentraX-Discovery-${{ github.sha }}.zip
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - name: Package complete source tree
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=ZentraX-Discovery/ "$GITHUB_SHA" > "dist/$ARCHIVE_NAME"
+          test -s "dist/$ARCHIVE_NAME"
+      - name: Upload source ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZentraX-Discovery-source-${{ github.sha }}
+          path: dist/ZentraX-Discovery-${{ github.sha }}.zip
+          if-no-files-found: error
+          retention-days: 30
