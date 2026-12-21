@@ -78,7 +78,7 @@ To use the collector in an authorized test environment, configure credentials th
 
 ## Configuration and production readiness
 
-Set `ZENTRAX_POSTGRES_DSN` to a restricted PostgreSQL application-role DSN and apply migrations `001` through `011` before startup; PostgreSQL tenant API-key mappings must use UUID tenant IDs. Without the DSN, the API uses its local SQLite development fallback. Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, key rotation, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, distributed rate limits, persistent immutable audit retention, monitoring and external security review. Current security helpers are not a production certification.
+Set `ZENTRAX_POSTGRES_DSN` to a restricted PostgreSQL application-role DSN and apply migrations `001` through `012` before startup; PostgreSQL tenant API-key mappings must use UUID tenant IDs. Without the DSN, the API uses its local SQLite development fallback. Copy `.env.example` to `.env`. Never commit real credentials. Production deployments require managed secrets, key rotation, TLS, MFA/SSO, verified tenant isolation, hardened database access, tested backups, distributed rate limits, persistent immutable audit retention, monitoring and external security review. Current security helpers are not a production certification.
 
 ## Persisted cloud scan API
 
