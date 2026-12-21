@@ -23,10 +23,13 @@ State is single-use, expires after five minutes, and PKCE uses S256.
 Important: Phase-20 wires browser sessions into the main FastAPI tenant dependency
 and the cloud-discovery API. The tenant membership role is loaded from PostgreSQL
 for each authenticated request. The OIDC configuration currently supports one
-operator-configured issuer and tenant per deployment. Real provider round-trip,
-MFA policy, invitation/deactivation lifecycle, CSRF/origin protection for
-state-changing browser requests, and all-route authorization acceptance tests
-remain required before production use. Deploy only behind HTTPS.
+operator-configured issuer and tenant per deployment. The callback uses a
+browser-bound state cookie and PKCE S256; logout and membership-role changes
+validate the configured Origin and Fetch Metadata. Login, logout and role
+changes are audit chained. Real provider round-trip, customer MFA policy,
+identity invitation/deactivation lifecycle, and full-route authorization
+acceptance still require a controlled staging IdP and customer policy review.
+Deploy only behind HTTPS; this implementation is not an IdP certification.
 
 ## Tenant membership administration
 
