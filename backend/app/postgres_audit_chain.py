@@ -117,10 +117,10 @@ class PostgresAuditChainRepository:
         if not self._dsn:
             raise PostgresAuditChainError("ZENTRAX_POSTGRES_DSN is required.")
         try:
-            import psycopg
+            from backend.app.postgres_runtime import pooled_connection
         except ImportError as exc:
-            raise PostgresAuditChainError("PostgreSQL support is not installed.") from exc
-        return psycopg.connect(self._dsn)
+            raise PostgresAuditChainError("PostgreSQL pool support is not installed.") from exc
+        return pooled_connection()
 
     def list_events(self, *, tenant_id: str, limit: int = 100) -> list[dict[str, Any]]:
         tenant_id = str(UUID(tenant_id))
