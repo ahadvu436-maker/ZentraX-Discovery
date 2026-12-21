@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
 import time
 import urllib.parse
-import urllib.request
+import httpx
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -65,16 +66,44 @@ def _require_same_origin(request: Request, cfg: dict[str, str]) -> None:
 
 
 def _https_json(url: str, *, data: bytes | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
-    request = urllib.request.Request(url, data=data, headers=headers or {}, method="POST" if data else "GET")
+    """Fetch bounded OIDC JSON over HTTPS without following redirects."""
     try:
-        with urllib.request.urlopen(request, timeout=8) as response:
-            if response.status != 200:
-                raise ValueError("unexpected status")
-            result = json.loads(response.read(1_000_000))
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname
+        _ = parsed.port
+    except ValueError as exc:
+        raise HTTPException(502, "OIDC provider URL is invalid") from exc
+    if (
+        parsed.scheme != "https" or not parsed.netloc or not host
+        or parsed.username or parsed.password or parsed.fragment
+    ):
+        raise HTTPException(502, "OIDC provider URL must be an absolute HTTPS URL")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and not address.is_global:
+        raise HTTPException(502, "OIDC provider URL must not target a private or reserved IP address")
+
+    method = "POST" if data is not None else "GET"
+    try:
+        chunks: list[bytes] = []
+        total = 0
+        with httpx.stream(
+            method, url, content=data, headers=headers or {},
+            timeout=8.0, follow_redirects=False,
+        ) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                if total > 1_000_000:
+                    raise ValueError("OIDC provider response is too large")
+                chunks.append(chunk)
+        result = json.loads(b"".join(chunks))
         if not isinstance(result, dict):
             raise ValueError("invalid JSON object")
         return result
-    except Exception as exc:
+    except (httpx.HTTPError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(502, "OIDC provider request failed") from exc
 
 
