@@ -1,47 +1,40 @@
-# Security Core — current implementation
+# Security Core — implemented controls and limits
 
-This document describes implemented security primitives and their limits. It is not a production security certification.
+This document separates controls implemented in the codebase from production controls that still require deployment and independent validation. It is not a security certification.
 
-## RBAC
+## Authentication and authorization
 
-The API resolves each tenant's role from `ZENTRAX_TENANT_ROLES`, a JSON object mapping tenant IDs to one of: `owner`, `admin`, `analyst`, or `viewer`. An unmapped tenant defaults to `viewer` (least privilege). Invalid role configuration fails closed.
+- API-key authentication resolves a tenant from a stored SHA-256 key hash and fails closed for missing/invalid mappings.
+- OIDC authorization-code login uses PKCE S256, issuer discovery, ID-token validation against trusted JWKS, one-use state, a browser-binding cookie and opaque server-side PostgreSQL sessions.
+- OIDC users must be pre-provisioned and linked to the configured issuer and stable subject. Login does not create users or grant roles.
+- Tenant membership roles are database-backed. Role changes are restricted (only an owner can assign owner; last owner cannot be demoted) and appended to the tenant audit chain.
+- The current OIDC deployment supports one configured issuer and tenant per deployment. MFA enforcement, invitation/deactivation workflows and full identity lifecycle remain deployment/product gates.
+- Cloud grant creation is owner/security-configuration restricted. Grants are tenant-scoped, provider/scope validated and read-only.
 
-| Role | Create scan | Read scans/assets/findings | Read reports | Read audit | Manage members | Security config |
-|---|---:|---:|---:|---:|---:|---:|
-| Owner | Yes | Yes | Yes | Yes | Yes | Yes |
-| Admin | Yes | Yes | Yes | Yes | Yes | No |
-| Analyst | Yes | Yes | Yes | No | No | No |
-| Viewer | No | Yes | Yes | No | No | No |
+See [OIDC_SESSION_SETUP.md](OIDC_SESSION_SETUP.md) for configuration and browser protections.
 
-Example:
-```bash
-export ZENTRAX_TENANT_ROLES='{"local-demo-tenant":"owner"}'
-```
+## Tenant isolation and persistence
 
-Role assignment is currently operator-configured. A tenant member-management API, OIDC/SSO, MFA, invitations, role-change audit and credential lifecycle are not implemented yet.
+- PostgreSQL migrations 001–012 define runtime tables, tenant membership, cloud jobs, persisted assessments, OIDC sessions and browser-state binding.
+- Runtime operations set transaction-local tenant context; tenant-owned tables use row-level security. CI provisions a restricted runtime role and verifies tenant isolation and persistence.
+- CI also performs PostgreSQL backup/restore and encrypted cross-container disaster-recovery drills.
+- These tests do not replace concurrency testing against the exact production database, network, backup destination and key-management configuration.
 
-## Secrets
+## Cloud credentials and scope
 
-`EnvironmentSecretProvider` is a local-development adapter that resolves named environment variables and rejects invalid names. It does not persist or print secret values. Production must use a managed secret manager and workload identity; do not put production credentials in `.env`, API bodies, source code or GitHub.
+- The browser and scan request carry an opaque grant ID, not cloud secrets.
+- Tenant/provider credential bindings resolve secret references server-side from AWS Secrets Manager.
+- AWS uses STS AssumeRole with an external ID; Azure uses a service principal; GCP uses a service account and read-only Cloud Asset Inventory scope.
+- Provider access is limited by customer-side IAM/RBAC and the approved account, subscription, project and region scope. Review the current provider permission guides before enabling a grant.
+- The collectors are partial inventory adapters. Collection errors and coverage limitations must be reviewed; absence from results is not proof of absence.
 
-## Field encryption
+## Audit, encryption and rate limits
 
-Sensitive text can be encrypted with Fernet using `ZENTRAX_FIELD_ENCRYPTION_KEY`. Generate a key with:
-
-```bash
-python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
-```
-
-Keep the key in a secret manager and back it up securely. Losing the key makes encrypted values unrecoverable. Key rotation and database-wide encryption-at-rest are not implemented by this helper.
-
-## Audit integrity
-
-`backend.app.security.audit_integrity` provides deterministic HMAC-SHA256 event hashing and chain verification. The helper detects event alteration or broken links when the HMAC key is kept secret. The current SQLite audit table is not yet append-only and does not persist this hash chain; production requires a database migration plus external immutable/WORM retention.
-
-## Rate limiting
-
-The API applies a fixed-window limit (default 120 requests per client IP per 60 seconds) to `/api/*`. This is process-local demo protection only. Production requires a shared Redis-backed limiter or API gateway/WAF, trusted proxy configuration and separate authentication throttles.
+- PostgreSQL audit events use an append-only database control and hash-chain verification; external immutable/WORM anchoring is a separate deployment control.
+- Fernet field encryption helpers are available, but they do not by themselves provide database-wide encryption-at-rest or a managed key lifecycle.
+- API process-local rate limiting is not a distributed production rate limiter. Use a trusted API gateway/WAF or shared limiter, with carefully configured proxy trust.
+- Keep secrets in a managed secret manager, restrict workload identity to exact secret ARNs, rotate keys, and never commit populated environment files.
 
 ## Production blockers
 
-Before handling real customer infrastructure or regulated data, complete and independently test: managed secrets and key rotation; TLS and database encryption; persistent tamper-evident audit storage; distributed rate limiting; OIDC/SSO and MFA; tenant isolation on production PostgreSQL; backup/restore; security review and penetration testing.
+Before real customer or regulated workloads, complete staging acceptance for live AWS/Azure/GCP identity and scan workflows, OIDC/MFA policy, all-route authorization, tenant isolation under concurrency, worker failure recovery, alert delivery, production TLS and managed secrets. Obtain independent security review/penetration testing and load testing. CI success is not a security certification and does not establish customer production readiness.
