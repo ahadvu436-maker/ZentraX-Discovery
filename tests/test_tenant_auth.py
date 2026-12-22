@@ -1,4 +1,3 @@
-import hmac
 import json
 
 import pytest
@@ -6,14 +5,14 @@ import pytest
 from backend.app.auth.tenant_context import (
     TenantAuthenticationError,
     resolve_tenant,
+    _digest,
 )
 
 PEPPER = b"test-only-pepper-material-at-least-32-bytes"
 
 
 def key_hash(value: str, pepper: bytes = PEPPER) -> str:
-    digest = hmac.new(pepper, value.encode("utf-8"), digestmod="sha256").hexdigest()
-    return f"hmac-sha256:v1:{digest}"
+    return _digest(value, pepper)
 
 
 def test_resolves_each_api_key_to_its_own_tenant():
