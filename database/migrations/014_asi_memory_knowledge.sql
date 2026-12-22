@@ -44,6 +44,6 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zentrax_app') THEN
         GRANT SELECT, INSERT, UPDATE, DELETE ON asi_memory_records TO zentrax_app;
         GRANT USAGE, SELECT ON SEQUENCE asi_memory_records_id_seq TO zentrax_app;
-        GRANT SELECT, INSERT, DELETE ON asi_knowledge_documents TO zentrax_app;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON asi_knowledge_documents TO zentrax_app;
     END IF;
 END $$;
