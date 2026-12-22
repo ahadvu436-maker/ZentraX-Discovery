@@ -85,7 +85,7 @@ class PostgresASIStore:
                     """INSERT INTO asi_memory_records
                        (tenant_id, memory_key, memory_value, expires_at, updated_at)
                        VALUES (%s, %s, %s::jsonb,
-                         CASE WHEN %s IS NULL THEN NULL ELSE now() + (%s * interval '1 second') END,
+                         CASE WHEN %s::integer IS NULL THEN NULL ELSE now() + (%s::integer * interval '1 second') END,
                          now())
                        ON CONFLICT (tenant_id, memory_key) DO UPDATE
                          SET memory_value=EXCLUDED.memory_value,
