@@ -1,13 +1,13 @@
-import hmac
 import json
 from fastapi.testclient import TestClient
 from backend.app import main
+from backend.app.auth.tenant_context import _digest
 
 TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 
 def test_viewer_cannot_create_scan_but_can_read(monkeypatch, tmp_path):
     api_key = "viewer-test-api-key"
-    digest = "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), api_key.encode(), digestmod="sha256").hexdigest()
+    digest = _digest(api_key, TEST_PEPPER.encode())
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps({digest: "viewer-tenant"}))
     monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"viewer-tenant": "viewer"}))
