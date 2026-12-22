@@ -137,6 +137,91 @@ def _enforce_rate_limit(tenant_id: str, action: str, *, limit: int) -> None:
         raise HTTPException(status_code=429, detail="Assistant request limit reached; retry after the current minute.")
 
 
+
+@router.put("/memory/{key}")
+def put_memory(key: str, payload: MemoryWriteRequest, request: Request, tenant_id: str = Depends(tenant_from_key)) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "memory-write", limit=20)
+    try:
+        from backend.app.postgres_asi_store import PostgresASIStore
+        return PostgresASIStore().put_memory(tenant_id=tenant_id, key=key, value=payload.value, ttl_seconds=payload.ttl_seconds, actor_user_id=getattr(request.state, "asi_user_id", None))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Durable assistant memory is unavailable.")
+
+
+@router.get("/memory/{key}")
+def get_memory(key: str, request: Request, tenant_id: str = Depends(tenant_from_key)) -> dict:
+    _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "memory-read", limit=60)
+    try:
+        from backend.app.postgres_asi_store import PostgresASIStore
+        record = PostgresASIStore().get_memory(tenant_id=tenant_id, key=key)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Durable assistant memory is unavailable.")
+    if record is None:
+        raise HTTPException(status_code=404, detail="Memory record not found.")
+    return record
+
+
+@router.delete("/memory/{key}")
+def delete_memory(key: str, request: Request, tenant_id: str = Depends(tenant_from_key)) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "memory-write", limit=20)
+    try:
+        from backend.app.postgres_asi_store import PostgresASIStore
+        deleted = PostgresASIStore().delete_memory(tenant_id=tenant_id, key=key, actor_user_id=getattr(request.state, "asi_user_id", None))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Durable assistant memory is unavailable.")
+    return {"deleted": deleted}
+
+
+@router.post("/knowledge", status_code=201)
+def add_knowledge_document(payload: KnowledgeDocumentRequest, request: Request, tenant_id: str = Depends(tenant_from_key)) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "knowledge-write", limit=10)
+    try:
+        from backend.app.postgres_asi_store import PostgresASIStore
+        return PostgresASIStore().add_document(tenant_id=tenant_id, source=payload.source, content=payload.content, actor_user_id=getattr(request.state, "asi_user_id", None))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Assistant knowledge storage is unavailable.")
+
+
+@router.get("/knowledge/search")
+def search_knowledge(q: str, request: Request, limit: int = 5, tenant_id: str = Depends(tenant_from_key)) -> dict:
+    _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "knowledge-read", limit=60)
+    try:
+        from backend.app.postgres_asi_store import PostgresASIStore
+        documents = PostgresASIStore().search_documents(tenant_id=tenant_id, query=q, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Assistant knowledge search is unavailable.")
+    return {"documents": documents, "count": len(documents)}
+
+
+@router.delete("/knowledge/{document_id}")
+def delete_knowledge_document(document_id: str, request: Request, tenant_id: str = Depends(tenant_from_key)) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "knowledge-write", limit=10)
+    try:
+        from backend.app.postgres_asi_store import PostgresASIStore
+        deleted = PostgresASIStore().delete_document(tenant_id=tenant_id, document_id=document_id, actor_user_id=getattr(request.state, "asi_user_id", None))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Assistant knowledge storage is unavailable.")
+    return {"deleted": deleted}
+
+
 @router.post("/chat")
 def chat(
     payload: ChatRequest,
