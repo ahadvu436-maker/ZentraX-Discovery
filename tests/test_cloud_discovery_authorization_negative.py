@@ -1,5 +1,5 @@
 """Negative HTTP authorization tests for every privileged cloud-discovery operation."""
-import hashlib
+import hmac
 import json
 
 import pytest
@@ -11,6 +11,7 @@ from backend.app import main
 TENANT_ID = "11111111-1111-4111-8111-111111111111"
 API_KEY = "viewer-cloud-negative-test-key"
 HEADERS = {"X-API-Key": API_KEY}
+TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 SCAN_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 JOB_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
@@ -39,7 +40,8 @@ JOB_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 def test_viewer_is_denied_every_privileged_cloud_operation(
     monkeypatch, tmp_path, method, path, payload
 ):
-    digest = hashlib.sha256(API_KEY.encode()).hexdigest()
+    digest = "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), API_KEY.encode(), digestmod="sha256").hexdigest()
+    monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps({digest: TENANT_ID}))
     monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({TENANT_ID: "viewer"}))
     monkeypatch.delenv("ZENTRAX_POSTGRES_DSN", raising=False)
