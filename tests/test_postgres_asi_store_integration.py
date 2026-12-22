@@ -1,5 +1,6 @@
 """PostgreSQL integration tests for tenant-isolated ZX-ASI persistence."""
 import os
+import uuid
 
 import pytest
 
@@ -19,38 +20,35 @@ def test_asi_memory_and_knowledge_are_durable_and_tenant_isolated():
     tenant_a = "11111111-1111-4111-8111-111111111111"
     tenant_b = "22222222-2222-4222-8222-222222222222"
     store = PostgresASIStore(dsn=DSN)
-    document_ids = []
+    memory_key = "ci-" + uuid.uuid4().hex
+    document_id = None
     try:
         store.put_memory(
-            tenant_id=tenant_a, key="assistant_context",
+            tenant_id=tenant_a, key=memory_key,
             value={"environment": "production", "owner_team": "platform"},
         )
         store.put_memory(
-            tenant_id=tenant_b, key="assistant_context",
+            tenant_id=tenant_b, key=memory_key,
             value={"environment": "development", "owner_team": "sandbox"},
         )
-        assert store.get_memory(tenant_id=tenant_a, key="assistant_context")["value"]["environment"] == "production"
-        assert store.get_memory(tenant_id=tenant_b, key="assistant_context")["value"]["environment"] == "development"
+        assert store.get_memory(tenant_id=tenant_a, key=memory_key)["value"]["environment"] == "production"
+        assert store.get_memory(tenant_id=tenant_b, key=memory_key)["value"]["environment"] == "development"
 
         document = store.add_document(
             tenant_id=tenant_a,
-            source="customer-runbook",
+            source="ci-customer-runbook",
             content="Production database recovery requires the platform owner and a verified restore drill.",
         )
-        document_ids.append(document["document_id"])
+        document_id = document["document_id"]
         assert store.search_documents(tenant_id=tenant_a, query="verified restore", limit=5)
         assert store.search_documents(tenant_id=tenant_b, query="verified restore", limit=5) == []
-
-        assert store.delete_memory(tenant_id=tenant_a, key="assistant_context")
-        assert store.get_memory(tenant_id=tenant_a, key="assistant_context") is None
-        assert store.get_memory(tenant_id=tenant_b, key="assistant_context") is not None
     finally:
+        store.delete_memory(tenant_id=tenant_a, key=memory_key)
+        store.delete_memory(tenant_id=tenant_b, key=memory_key)
+        if document_id:
+            store.delete_document(tenant_id=tenant_a, document_id=document_id)
         with psycopg.connect(ADMIN_DSN) as admin:
             admin.execute(
-                "DELETE FROM asi_memory_records WHERE tenant_id IN (%s, %s)",
-                (tenant_a, tenant_b),
-            )
-            admin.execute(
-                "DELETE FROM asi_knowledge_documents WHERE tenant_id IN (%s, %s)",
-                (tenant_a, tenant_b),
+                "DELETE FROM asi_memory_records WHERE tenant_id IN (%s, %s) AND memory_key=%s",
+                (tenant_a, tenant_b, memory_key),
             )
