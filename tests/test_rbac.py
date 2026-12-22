@@ -4,6 +4,9 @@ from backend.app.security.rbac import AuthorizationError, Permission, Role, auth
 @pytest.mark.parametrize(("role","permission","allowed"), [
     (Role.OWNER, Permission.SECURITY_CONFIGURE, True),
     (Role.ADMIN, Permission.MEMBER_MANAGE, True),
+    (Role.ADMIN, Permission.ASI_CONFIGURE, True),
+    (Role.ANALYST, Permission.ASI_CONFIGURE, False),
+    (Role.VIEWER, Permission.ASI_CONFIGURE, False),
     (Role.ADMIN, Permission.SECURITY_CONFIGURE, False),
     (Role.ANALYST, Permission.SCAN_CREATE, True),
     (Role.ANALYST, Permission.AUDIT_READ, False),
