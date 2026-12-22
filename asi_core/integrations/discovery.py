@@ -6,7 +6,9 @@ starts scans, calls cloud APIs, changes infrastructure, or initiates recovery.
 from __future__ import annotations
 
 from typing import Any
+import json
 
+from asi_core.integrations.history import compare_scans
 from asi_core.agents.defaults import build_default_registry
 from asi_core.orchestration.workflow import AnalysisWorkflow
 
@@ -19,7 +21,7 @@ def _observed(asset: dict[str, Any]) -> dict[str, Any]:
     return observed if isinstance(observed, dict) else {}
 
 
-def build_scan_tasks(scan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def build_scan_tasks(scan: dict[str, Any], previous_scan: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """Convert the persisted scan repository shape into bounded specialist inputs."""
     if not isinstance(scan, dict) or not isinstance(scan.get("scan_id"), str):
         raise ValueError("A persisted scan record is required.")
@@ -86,35 +88,59 @@ def build_scan_tasks(scan: dict[str, Any]) -> dict[str, dict[str, Any]]:
     findings = [
         {
             "id": str(item.get("id") or f"finding-{index}"),
+            "asset_id": str(item.get("asset_id") or ""),
             "severity": item.get("severity"),
             "code": item.get("code"),
             "message": item.get("message"),
+            "evidence": item.get("evidence") if isinstance(item.get("evidence"), dict) else {},
         }
         for index, item in enumerate(source_findings[:5000])
         if isinstance(item, dict)
     ]
+
+    # Promote persisted provider-derived ingress findings into exposure observations.
+    authorization_reference = scan.get("authorization_reference")
+    has_authorized_scope = bool(authorization_reference and isinstance(scan.get("scope"), dict))
+    for finding in findings:
+        if finding.get("code") in {"PUBLIC_ADMIN_PORT_EXPOSED", "PUBLIC_INGRESS_CIDR", "PUBLICLY_ACCESSIBLE_ASSET"}:
+            observations.append({
+                "id": f"finding-exposure-{finding['id']}",
+                "asset_id": finding.get("asset_id") or "",
+                "exposure_type": "public_admin" if finding.get("code") == "PUBLIC_ADMIN_PORT_EXPOSED" else "public_ingress",
+                "in_authorized_scope": has_authorized_scope,
+                "evidence": json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str),
+                "authorization_reference": authorization_reference,
+            })
+
+    backup_analysis = scan.get("backup_analysis")
+    backup_findings = backup_analysis.get("findings", []) if isinstance(backup_analysis, dict) else []
+    if not isinstance(backup_findings, list):
+        backup_findings = []
+    historical = compare_scans(scan, previous_scan)
 
     # Historical timeline is intentionally not fabricated from a single scan.
     # It will be populated by a separate prior-scan comparison service.
     return {
         "infrastructure": {"assets": assets},
         "exposure": {"observations": observations},
-        "historical": {"events": []},
+        "historical": {"events": historical["events"]},
         "risk": {"findings": findings},
         "dependency": {"assets": [{"id": item["id"]} for item in assets if item["id"]], "edges": edges},
-        "recovery": {"backups": backups},
+        "recovery": {"backups": backups, "findings": backup_findings[:1000]},
     }
 
 
-def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None) -> dict[str, Any]:
+def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, previous_scan: dict[str, Any] | None = None) -> dict[str, Any]:
     """Run all registered deterministic specialists against a persisted scan."""
-    tasks = build_scan_tasks(scan)
+    tasks = build_scan_tasks(scan, previous_scan=previous_scan)
+    historical = compare_scans(scan, previous_scan)
     workflow = AnalysisWorkflow(build_default_registry())
     outcome = workflow.run(str(tenant_id or scan.get("tenant_id") or "tenant-context"), tasks)
     return {
         "status": "analysis_only",
         "scan_id": scan["scan_id"],
         "scan_status": scan.get("status"),
+        "historical_comparison": historical,
         "results": [
             {
                 "agent": result.agent,
