@@ -15,10 +15,11 @@ class Permission(str, Enum):
     AUDIT_READ = "audit:read"
     MEMBER_MANAGE = "member:manage"
     SECURITY_CONFIGURE = "security:configure"
+    ASI_CONFIGURE = "asi:configure"
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     Role.OWNER: frozenset(Permission),
-    Role.ADMIN: frozenset({Permission.SCAN_CREATE, Permission.SCAN_READ, Permission.REPORT_READ, Permission.AUDIT_READ, Permission.MEMBER_MANAGE}),
+    Role.ADMIN: frozenset({Permission.SCAN_CREATE, Permission.SCAN_READ, Permission.REPORT_READ, Permission.AUDIT_READ, Permission.MEMBER_MANAGE, Permission.ASI_CONFIGURE}),
     Role.ANALYST: frozenset({Permission.SCAN_CREATE, Permission.SCAN_READ, Permission.REPORT_READ}),
     Role.VIEWER: frozenset({Permission.SCAN_READ, Permission.REPORT_READ}),
 }
