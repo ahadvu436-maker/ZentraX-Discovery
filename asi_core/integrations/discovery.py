@@ -35,6 +35,8 @@ def build_scan_tasks(scan: dict[str, Any], previous_scan: dict[str, Any] | None 
     assets: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
     backups: list[dict[str, Any]] = []
+    authorization_reference = scan.get("authorization_reference")
+    has_authorized_scope = bool(authorization_reference and isinstance(scan.get("scope"), dict))
     for item in source_assets[:5000]:
         if not isinstance(item, dict):
             continue
@@ -59,7 +61,7 @@ def build_scan_tasks(scan: dict[str, Any], previous_scan: dict[str, Any] | None 
                         **exposure,
                         "id": str(exposure.get("id") or f"{item.get('id', 'asset')}-exposure-{index}"),
                         "asset_id": str(item.get("id") or ""),
-                        "in_authorized_scope": True,
+                        "in_authorized_scope": has_authorized_scope and exposure.get("in_authorized_scope", True) is True,
                         "evidence": exposure.get("evidence") or evidence_source or "authorized persisted scan evidence",
                     })
 
@@ -99,8 +101,6 @@ def build_scan_tasks(scan: dict[str, Any], previous_scan: dict[str, Any] | None 
     ]
 
     # Promote persisted provider-derived ingress findings into exposure observations.
-    authorization_reference = scan.get("authorization_reference")
-    has_authorized_scope = bool(authorization_reference and isinstance(scan.get("scope"), dict))
     for finding in findings:
         if finding.get("code") in {"PUBLIC_ADMIN_PORT_EXPOSED", "PUBLIC_INGRESS_CIDR", "PUBLICLY_ACCESSIBLE_ASSET"}:
             observations.append({
@@ -118,8 +118,7 @@ def build_scan_tasks(scan: dict[str, Any], previous_scan: dict[str, Any] | None 
         backup_findings = []
     historical = compare_scans(scan, previous_scan)
 
-    # Historical timeline is intentionally not fabricated from a single scan.
-    # It will be populated by a separate prior-scan comparison service.
+    # Only compare with a prior successful scan under the same authorization and exact scope.
     return {
         "infrastructure": {"assets": assets},
         "exposure": {"observations": observations},
