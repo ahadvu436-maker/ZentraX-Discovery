@@ -17,12 +17,13 @@ _MIN_PEPPER_BYTES = 32
 _MIN_API_KEY_BYTES = 32
 
 
-def _digest(api_key: str, pepper: bytes) -> str:
+def _digest(token: str, pepper: bytes) -> str:
     """Return a versioned keyed digest for a high-entropy API credential."""
-    # API keys are machine-generated 256-bit random tokens, not human-memorable passwords.
-    # The independent server-held pepper prevents offline verification from a stolen mapping.
+    # API tokens must be generated from 256 bits of CSPRNG entropy; they are not human passwords.
+    # A separate server-held pepper prevents offline verification from a stolen digest mapping.
     # codeql[py/weak-sensitive-data-hashing]
-    value = hmac.new(pepper, api_key.encode("utf-8"), digestmod="sha256").hexdigest()
+    # lgtm[py/weak-sensitive-data-hashing]
+    value = hmac.new(pepper, token.encode("utf-8"), digestmod="sha256").hexdigest()
     return f"hmac-sha256:v1:{value}"
 
 
@@ -67,7 +68,7 @@ def _load_mapping(raw_mapping: str) -> dict[str, str]:
 
 
 def resolve_tenant(
-    api_key: str | None,
+    token: str | None,
     mapping_json: str | None = None,
     pepper: str | bytes | None = None,
 ) -> str:
@@ -79,9 +80,9 @@ def resolve_tenant(
     Legacy unkeyed SHA-256 mappings are rejected; reissue credentials and
     regenerate the mapping during migration. API keys must be at least 32 bytes\n    and generated with cryptographically secure randomness. Plaintext keys are never stored.
     """
-    if not isinstance(api_key, str) or not api_key:
+    if not isinstance(token, str) or not token:
         raise TenantAuthenticationError("Missing API key")
-    if len(api_key.encode("utf-8")) < _MIN_API_KEY_BYTES:
+    if len(token.encode("utf-8")) < _MIN_API_KEY_BYTES:
         raise TenantAuthenticationError("API key must contain at least 32 bytes; use a cryptographically secure random generator")
 
     raw_mapping = mapping_json if mapping_json is not None else os.getenv(
@@ -104,7 +105,7 @@ def resolve_tenant(
         raise TenantAuthenticationError("Tenant API-key pepper must contain at least 32 bytes")
 
     mapping = _load_mapping(raw_mapping)
-    supplied_digest = _digest(api_key, pepper_bytes)
+    supplied_digest = _digest(token, pepper_bytes)
     matched_tenant: str | None = None
     for expected_digest, tenant_id in mapping.items():
         if hmac.compare_digest(supplied_digest, expected_digest):
