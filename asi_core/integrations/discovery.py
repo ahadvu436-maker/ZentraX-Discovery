@@ -37,6 +37,8 @@ def build_scan_tasks(scan: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if not isinstance(item, dict):
             continue
         observed = _observed(item)
+        raw_evidence = item.get("evidence")
+        evidence_source = raw_evidence.get("evidence_source") if isinstance(raw_evidence, dict) else None
         assets.append({
             "id": str(item.get("id") or item.get("resource_id") or ""),
             "name": item.get("name"),
@@ -56,7 +58,7 @@ def build_scan_tasks(scan: dict[str, Any]) -> dict[str, dict[str, Any]]:
                         "id": str(exposure.get("id") or f"{item.get('id', 'asset')}-exposure-{index}"),
                         "asset_id": str(item.get("id") or ""),
                         "in_authorized_scope": True,
-                        "evidence": exposure.get("evidence") or item.get("evidence", {}).get("evidence_source", "authorized persisted scan evidence"),
+                        "evidence": exposure.get("evidence") or evidence_source or "authorized persisted scan evidence",
                     })
 
         asset_type = str(item.get("asset_type") or "").lower()
@@ -104,11 +106,11 @@ def build_scan_tasks(scan: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
-def analyze_persisted_scan(scan: dict[str, Any]) -> dict[str, Any]:
+def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None) -> dict[str, Any]:
     """Run all registered deterministic specialists against a persisted scan."""
     tasks = build_scan_tasks(scan)
     workflow = AnalysisWorkflow(build_default_registry())
-    outcome = workflow.run(str(scan.get("tenant_id") or "tenant-context"), tasks)
+    outcome = workflow.run(str(tenant_id or scan.get("tenant_id") or "tenant-context"), tasks)
     return {
         "status": "analysis_only",
         "scan_id": scan["scan_id"],
