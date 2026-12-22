@@ -24,7 +24,7 @@ Read-only, authorization-first cloud infrastructure discovery and resilience ass
 - `POST /api/v1/asi/scans/{scan_id}/analysis` — run the six ZX-ASI specialists against a completed, tenant-owned persisted scan; optional ASI:One synthesis is disabled unless explicitly enabled by deployment policy.
 - `POST /api/v1/asi/chat` — tenant-authenticated ASI:One chat with optional tenant knowledge retrieval.
 - `PUT/GET/DELETE /api/v1/asi/memory/{key}` — tenant-scoped durable assistant memory; writes require the `asi:configure` permission.
-- `POST/GET/DELETE /api/v1/asi/knowledge` — tenant-scoped knowledge document management and search; writes require the `asi:configure` permission.
+- `POST /api/v1/asi/knowledge`, `GET /api/v1/asi/knowledge/search`, and `DELETE /api/v1/asi/knowledge/{document_id}` — tenant-scoped knowledge document management and search; writes require the `asi:configure` permission.
 - `GET /api/v1/cloud-discovery/scans/{scan_id}/report.{csv|pdf}` — export persisted scan evidence.
 
 The legacy `/api/v1/scans` demo workflow uses synthetic data. It must not be described as a live cloud scan. ZX-ASI scan analysis is read-only and advisory; historical cross-scan comparison and live remediation are not included in this integration.
