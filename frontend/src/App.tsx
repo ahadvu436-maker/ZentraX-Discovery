@@ -17,6 +17,7 @@ type ASIScanAnalysis = {
   scan_id: string;
   scan_status: string;
   question: string;
+  historical_comparison: { baseline_scan_id: string | null; events: Array<{ id: string; timestamp: string; severity: string; event_type: string; summary: string; finding_code?: string; asset_reference?: string }>; limitations: string[] };
   assistant_answer: string | null;
   assistant_provider: string | null;
   results: Array<{
@@ -88,6 +89,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [assistantQuestion, setAssistantQuestion] = useState("Analyze this scan. Identify the most important risks, affected assets, dependency impact, backup gaps, and recommended next steps.");
   const [assistantExternalSummary, setAssistantExternalSummary] = useState(false);
+  const [assistantModelTier, setAssistantModelTier] = useState<"fast" | "standard" | "deep">("standard");
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantResult, setAssistantResult] = useState<ASIScanAnalysis | null>(null);
 
@@ -220,7 +222,8 @@ export default function App() {
           method: "POST",
           body: JSON.stringify({
             question: assistantQuestion,
-            include_ai_summary: assistantExternalSummary
+            include_ai_summary: assistantExternalSummary,
+            model_tier: assistantModelTier
           })
         },
         apiBase
@@ -356,6 +359,12 @@ export default function App() {
               <form className="assistant-form" onSubmit={runAssistant}>
                 <label htmlFor="assistant-question">What should the Assistant investigate?</label>
                 <textarea id="assistant-question" value={assistantQuestion} onChange={(event) => setAssistantQuestion(event.target.value)} maxLength={4000} rows={4} />
+                <label className="assistant-model-label" htmlFor="assistant-model-tier">Analysis model</label>
+                <select id="assistant-model-tier" value={assistantModelTier} onChange={(event) => setAssistantModelTier(event.target.value as "fast" | "standard" | "deep")}>
+                  <option value="fast">Fast · ASI:One Mini</option>
+                  <option value="standard">Standard · ASI:One</option>
+                  <option value="deep">Deep · ASI:One Ultra</option>
+                </select>
                 <label className="assistant-opt-in"><input type="checkbox" checked={assistantExternalSummary} onChange={(event) => setAssistantExternalSummary(event.target.checked)} /> Allow a bounded specialist summary to be sent to the external ASI:One model (requires deployment opt-in).</label>
                 <button className="primary-button" type="submit" disabled={assistantLoading || !assistantQuestion.trim()}>{assistantLoading ? "Analyzing scan…" : "Analyze selected scan"} <Sparkles size={15} /></button>
               </form>
@@ -366,6 +375,11 @@ export default function App() {
                   <p>{item.summary}</p>
                   {item.findings.length > 0 ? <div className="assistant-finding-list">{item.findings.map((finding, index) => <div className="assistant-finding" key={finding.code + index}><span className={`severity-label ${severityClass(finding.severity)}`}>{finding.severity}</span><div><b>{finding.title}</b><p>{finding.description}</p><small>{finding.recommendation}</small>{finding.evidence_refs.length > 0 && <small>Evidence: {finding.evidence_refs.join(", ")}</small>}</div></div>)}</div> : <p className="assistant-no-findings">No findings produced by this specialist from the available evidence.</p>}
                 </details>)}</div>
+                <div className="assistant-history">
+                  <div className="assistant-history-heading"><b>Historical exposure intelligence</b><small>{assistantResult.historical_comparison.baseline_scan_id ? "Baseline: " + assistantResult.historical_comparison.baseline_scan_id.slice(0, 12) : "No successful baseline scan yet"}</small></div>
+                  {assistantResult.historical_comparison.events.length > 0 ? assistantResult.historical_comparison.events.map((event) => <div className="assistant-history-event" key={event.id}><span className={`severity-label ${severityClass(event.severity)}`}>{event.severity}</span><div><b>{event.event_type.replaceAll("_", " ")}</b><p>{event.summary}</p><small>{event.timestamp} · {event.asset_reference || event.finding_code || "scan evidence"}</small></div></div>) : <p className="assistant-no-findings">No evidence-backed changes were found against the selected successful baseline, or no baseline exists.</p>}
+                  {assistantResult.historical_comparison.limitations.map((item, index) => <small className="assistant-history-limit" key={index}>{item}</small>)}
+                </div>
                 <div className="assistant-limitations"><b>Analysis limitations</b><ul>{assistantResult.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
               </div>}
             </>}
