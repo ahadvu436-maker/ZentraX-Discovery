@@ -166,7 +166,7 @@ def analyze_persisted_discovery_scan(
         raise HTTPException(status_code=409, detail="Scan must be completed before assistant analysis.")
 
     try:
-        analysis = analyze_persisted_scan(scan)
+        analysis = analyze_persisted_scan(scan, tenant_id=tenant_id)
     except (TypeError, ValueError, LookupError):
         raise HTTPException(status_code=422, detail="Persisted scan evidence could not be analyzed.")
 
