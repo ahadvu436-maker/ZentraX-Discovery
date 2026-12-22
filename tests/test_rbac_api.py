@@ -1,11 +1,14 @@
-import hashlib
+import hmac
 import json
 from fastapi.testclient import TestClient
 from backend.app import main
 
+TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
+
 def test_viewer_cannot_create_scan_but_can_read(monkeypatch, tmp_path):
     api_key = "viewer-test-api-key"
-    digest = hashlib.sha256(api_key.encode()).hexdigest()
+    digest = "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), api_key.encode(), digestmod="sha256").hexdigest()
+    monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps({digest: "viewer-tenant"}))
     monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"viewer-tenant": "viewer"}))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "rbac.db")
@@ -20,6 +23,7 @@ def test_viewer_cannot_create_scan_but_can_read(monkeypatch, tmp_path):
 def test_analyst_can_create_scan_but_cannot_read_audit(monkeypatch, tmp_path):
     api_key = "analyst-test-api-key"
     digest = hashlib.sha256(api_key.encode()).hexdigest()
+    monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps({digest: "analyst-tenant"}))
     monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"analyst-tenant": "analyst"}))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "analyst.db")
