@@ -29,7 +29,8 @@ Set these server-side environment variables:
 
 - `ASI_ONE_API_KEY`: secret provider credential
 - `ASI_ONE_MODEL`: standard model (`asi1`, `asi1-mini`, or `asi1-ultra`)\n- `ASI_ONE_MODEL_FAST`: optional approved fast-tier override\n- `ASI_ONE_MODEL_DEEP`: optional approved deep-tier override\n- `ASI_ONE_MAX_OUTPUT_TOKENS`: bounded output budget (128–2000; default 1200)\n- `ASI_ONE_TIMEOUT_SECONDS`: provider timeout (5–90 seconds; default 45)\n- `ZENTRAX_ASI_EXTERNAL_SCAN_SUMMARY_ENABLED`: must be `true` before a scan summary can be sent to ASI:One\n- `ZENTRAX_ASI_KNOWLEDGE_ENABLED`: optional tenant knowledge retrieval for chat
-- `ZENTRAX_TENANT_API_KEY_HASHES`: JSON object mapping SHA-256 hex digests of high-entropy API keys to tenant IDs
+- `ZENTRAX_TENANT_API_KEY_PEPPER`: cryptographically random secret of at least 32 bytes, stored in a managed secret store
+- `ZENTRAX_TENANT_API_KEY_HASHES`: JSON object mapping versioned `hmac-sha256:v1:<64-hex-digest>` values to tenant IDs; API keys must be at least 32 bytes and generated with a CSPRNG. Legacy unkeyed SHA-256 mappings are rejected.
 
 Never commit real API keys or plaintext tenant API keys. Do not send government, regulated, or confidential customer data to an external provider until legal, contractual, data-residency, retention, and security requirements have been reviewed and approved.
 
