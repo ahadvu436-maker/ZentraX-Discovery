@@ -1,4 +1,5 @@
 from asi_core.integrations.history import compare_scans
+from asi_core.agents.historical.agent import HistoricalAgent
 
 
 def scan(scan_id, status, assets, findings):
@@ -33,6 +34,8 @@ def test_compare_scans_detects_new_asset_and_finding_using_stable_resource_ident
     assert "asset_added" in kinds
     assert "finding_new" in kinds
     assert result["baseline_scan_id"] == "scan-old"
+    historical_result = HistoricalAgent().analyze({"events": result["events"]})
+    assert "HISTORY_HIGH_PRIORITY_CHANGE" in {finding.code for finding in historical_result.findings}
 
 
 def test_partial_current_scan_never_claims_asset_or_finding_removal():
