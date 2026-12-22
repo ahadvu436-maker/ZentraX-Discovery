@@ -4,7 +4,7 @@
 
 - A provider adapter for an OpenAI-compatible ASI:One chat API. API credentials are read from server-side environment variables and are never returned to clients.
 - Tenant-authenticated FastAPI endpoints: `/api/v1/asi/chat` for the external model and `/api/v1/asi/analysis` for the six offline specialists (mounted by `backend/app/main.py`).
-- Persisted scan integration: `POST /api/v1/asi/scans/{scan_id}/analysis` loads only the authenticated tenant's completed PostgreSQL scan and runs all six deterministic specialists over stored assets, dependency edges, findings and available backup evidence.
+- Persisted scan integration: `POST /api/v1/asi/scans/{scan_id}/analysis` loads only the authenticated tenant's completed PostgreSQL scan and runs all six deterministic specialists over stored assets, dependency edges, findings and available backup evidence.\n- Scan-aware chat: `POST /api/v1/asi/chat` can optionally receive a tenant-owned `scan_id`; it adds bounded specialist and historical outputs to the external model context, never raw cloud credentials or full raw inventory.
 - Existing OIDC session and API-key authentication are supported for the ASI routes; `scan:read` is required.
 - Optional external model synthesis is off by default. It requires request-level opt-in and `ZENTRAX_ASI_EXTERNAL_SCAN_SUMMARY_ENABLED=true`; only bounded specialist summaries are sent, not raw inventory or credentials.
 - Historical comparison uses the nearest earlier successful scan with the same tenant, authorization reference, and exact scope. It reports observed asset/finding changes; it never treats a partial scan's missing records as removals or a missing finding as proof of remediation.
