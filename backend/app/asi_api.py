@@ -155,7 +155,13 @@ def analyze_persisted_discovery_scan(
             PostgresCloudScanRepository,
             PostgresScanStoreError,
         )
-        scan = PostgresCloudScanRepository().get_scan(tenant_id=tenant_id, scan_id=scan_id)
+        repository = PostgresCloudScanRepository()
+        scan = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
+        previous_scan_id = repository.get_previous_scan_id(tenant_id=tenant_id, scan_id=scan_id) if scan else None
+        previous_scan = (
+            repository.get_scan(tenant_id=tenant_id, scan_id=previous_scan_id)
+            if previous_scan_id else None
+        )
     except ValueError:
         raise HTTPException(status_code=404, detail="Scan not found.")
     except PostgresScanStoreError:
@@ -166,7 +172,7 @@ def analyze_persisted_discovery_scan(
         raise HTTPException(status_code=409, detail="Scan must be completed before assistant analysis.")
 
     try:
-        analysis = analyze_persisted_scan(scan, tenant_id=tenant_id)
+        analysis = analyze_persisted_scan(scan, tenant_id=tenant_id, previous_scan=previous_scan)
     except (TypeError, ValueError, LookupError):
         raise HTTPException(status_code=422, detail="Persisted scan evidence could not be analyzed.")
 
