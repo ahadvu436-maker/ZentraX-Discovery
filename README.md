@@ -20,7 +20,8 @@ Read-only, authorization-first cloud infrastructure discovery and resilience ass
 - `GET /api/v1/cloud-discovery/grants` and `DELETE /api/v1/cloud-discovery/grants/{grant_id}` — inspect/revoke grants.
 - `POST /api/v1/cloud-discovery` — enqueue an AWS, Azure or GCP scan.
 - `GET /api/v1/cloud-discovery/scans` and `GET /api/v1/cloud-discovery/scans/{scan_id}` — retrieve tenant-scoped status and persisted evidence.
-- `GET /api/v1/cloud-discovery/scans/{scan_id}/analysis/{dependencies|backup|risks}` — retrieve assessments.\n- `POST /api/v1/asi/scans/{scan_id}/analysis` — run the six ZX-ASI specialists against a completed, tenant-owned persisted scan; optional ASI:One synthesis is disabled unless explicitly enabled by deployment policy.
+- `GET /api/v1/cloud-discovery/scans/{scan_id}/analysis/{dependencies|backup|risks}` — retrieve assessments.
+- `POST /api/v1/asi/scans/{scan_id}/analysis` — run the six ZX-ASI specialists against a completed, tenant-owned persisted scan; optional ASI:One synthesis is disabled unless explicitly enabled by deployment policy.
 - `GET /api/v1/cloud-discovery/scans/{scan_id}/report.{csv|pdf}` — export persisted scan evidence.
 
 The legacy `/api/v1/scans` demo workflow uses synthetic data. It must not be described as a live cloud scan. ZX-ASI scan analysis is read-only and advisory; historical cross-scan comparison and live remediation are not included in this integration.
