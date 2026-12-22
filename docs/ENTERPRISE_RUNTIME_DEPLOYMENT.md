@@ -19,9 +19,54 @@ only tenants approved for this worker deployment; multiple worker replicas may
 share the allowlist because PostgreSQL row locks and `SKIP LOCKED` coordinate
 claims. Do not use a privileged cross-tenant tenant-enumeration query.
 
+### Tenant API-key authentication
+
+API-key tenant mappings now require versioned, peppered HMAC-SHA256 digests.
+Set `ZENTRAX_TENANT_API_KEY_PEPPER` to a cryptographically random secret of
+at least 32 bytes in the deployment secret manager, and set
+`ZENTRAX_TENANT_API_KEY_HASHES` to a JSON object mapping
+`hmac-sha256:v1:<64-hex-digest>` keys to tenant IDs. Never put the pepper or
+plaintext API keys in source control, logs, browser code or the mapping.
+
+Generate a pepper and mapping in a trusted administrative environment. Example
+Python (run locally; do not paste real keys or the pepper into chat):
+
+```python
+import hashlib
+import hmac
+import json
+import secrets
+
+pepper = secrets.token_bytes(32)
+api_key = secrets.token_urlsafe(32)  # deliver securely to its tenant once
+digest = hmac.new(pepper, api_key.encode("utf-8"), hashlib.sha256).hexdigest()
+mapping = {f"hmac-sha256:v1:{digest}": "TENANT_UUID"}
+print("PEPPER_HEX=" + pepper.hex())
+print("API_KEY=" + api_key)
+print("MAPPING_JSON=" + json.dumps(mapping))
+```
+
+Store the pepper and mapping as separate managed secrets and deliver the API
+key to the tenant through a one-time secure channel. When using the example's
+hex-encoded pepper, configure the decoded 32-byte value or use the exact same
+hex text as the UTF-8 pepper input consistently when generating the mapping.
+Prefer a secret-manager integration that supplies the pepper as bytes; this
+application currently reads the environment value as UTF-8 text, so if using
+the example output directly, generate the digest using
+`pepper.hex().encode("utf-8")` and keep that exact string as the environment
+value. This produces a 64-byte UTF-8 pepper input.
+
+Legacy unkeyed SHA-256 mappings are intentionally rejected. Before deploying
+this version, generate a new API key for each tenant, build a new HMAC mapping,
+update both managed secrets atomically during a controlled maintenance window,
+and revoke the old keys. Do not enable a legacy fallback. Verify valid-key
+authentication, invalid-key rejection and tenant isolation in staging before
+cutover.
+
 Apply all migrations in order using the migration role, including
 `database/migrations/008_runtime_operations.sql` and
-`database/migrations/009_cloud_scan_analysis.sql`, `010_oidc_sessions.sql`, `011_persisted_service_assessments.sql` and `012_oidc_browser_binding.sql`.
+`database/migrations/009_cloud_scan_analysis.sql`, `010_oidc_sessions.sql`,
+`011_persisted_service_assessments.sql` and `012_oidc_browser_binding.sql`.
 
 ## Run API and worker
 
