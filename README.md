@@ -29,6 +29,10 @@ Read-only, authorization-first cloud infrastructure discovery and resilience ass
 
 The legacy `/api/v1/scans` demo workflow uses synthetic data. It must not be described as a live cloud scan. ZX-ASI scan analysis is read-only and advisory; historical cross-scan comparison and live remediation are not included in this integration.
 
+
+
+PDF export runtime: the Docker image installs `requirements-pdf.txt` separately with `--no-deps`. The current PDF reports use text and tables only; Pillow is intentionally excluded because ReportLab needs it only for embedding raster images. Do not add image-based PDF features until a patched Pillow release is available and separately audited.
+
 ## Local development
 
 ```bash
