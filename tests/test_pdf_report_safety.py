@@ -14,3 +14,17 @@ def test_pdf_safe_text_rejects_non_positive_limit():
 
     with pytest.raises(ValueError):
         _pdf_safe_text("value", limit=0)
+
+
+def test_reportlab_text_table_pdf_build_does_not_require_image_features():
+    from io import BytesIO
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table
+
+    output = BytesIO()
+    styles = getSampleStyleSheet()
+    SimpleDocTemplate(output).build([
+        Paragraph("ZentraX Discovery text-only assessment", styles["Heading2"]),
+        Table([["Finding", "Severity"], ["Example risk", "High"]]),
+    ])
+    assert output.getvalue().startswith(b"%PDF")
