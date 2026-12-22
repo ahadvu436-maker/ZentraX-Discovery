@@ -10,7 +10,7 @@ TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 
 
 def test_scan_authorization_reference_and_scope_are_retained_in_audit(monkeypatch, tmp_path):
-    api_key = "authorization-audit-test-key"
+    api_key = "authorization-audit-test-key-0123456789abcdef"
     key_hash = _digest(api_key, TEST_PEPPER.encode())
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv(
