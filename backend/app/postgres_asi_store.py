@@ -44,19 +44,10 @@ class PostgresASIStore:
             raise ValueError("tenant_id must be a UUID") from exc
 
     @staticmethod
-    def _decoded(value: Any) -> Any:
-        if isinstance(value, str):
-            try:
-                return json.loads(value)
-            except json.JSONDecodeError:
-                return value
-        return value
-
-    @staticmethod
     def _json(value: Any) -> str:
         try:
             encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RecursionError) as exc:
             raise ValueError("memory value must be JSON serializable") from exc
         if len(encoded.encode("utf-8")) > 50000:
             raise ValueError("memory value exceeds 50000 bytes")
@@ -95,7 +86,7 @@ class PostgresASIStore:
                     event_data={"key": key, "ttl_enabled": ttl_seconds is not None},
                     actor_user_id=actor_user_id,
                 )
-        stored = self._decoded(row[1])
+        stored = row[1]
         return {"key": row[0], "value": stored,
                 "expires_at": row[2].isoformat() if row[2] else None,
                 "updated_at": row[3].isoformat()}
@@ -117,7 +108,7 @@ class PostgresASIStore:
                 row = cursor.fetchone()
         if row is None:
             return None
-        value = self._decoded(row[0])
+        value = row[0]
         return {"key": key, "value": value,
                 "expires_at": row[1].isoformat() if row[1] else None,
                 "updated_at": row[2].isoformat()}
