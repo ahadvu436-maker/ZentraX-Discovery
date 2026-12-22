@@ -165,8 +165,8 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
         ],
         "limitations": [
             "Analysis uses only persisted evidence from this scan.",
-            "Historical comparison is not yet populated; no missing history is inferred.",
-            "Exposure analysis uses only explicit exposure_observations supplied by the collector.",
+            "Historical comparison uses the nearest prior successful scan with the same authorization reference and exact scope; without one, no history is inferred.",
+            "Exposure analysis uses explicit collector observations and evidence-backed public-ingress findings from the persisted scan.",
             "Backup configuration is not proof of a successful restore.",
             "Specialist findings are advisory and require owner validation.",
             "No network scan, remediation, infrastructure mutation, or restore is performed.",
