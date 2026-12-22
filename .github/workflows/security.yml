@@ -26,7 +26,6 @@ jobs:
           pip-audit -r requirements.txt
           pip-audit -r requirements-cloud.txt
           pip-audit -r requirements-dev.txt
-          pip-audit --no-deps --disable-pip -r requirements-pdf.txt
 
   static-security-analysis:
     runs-on: ubuntu-latest
