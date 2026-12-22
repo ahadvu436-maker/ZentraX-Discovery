@@ -111,3 +111,9 @@ def test_reads_pepper_from_environment(monkeypatch):
         json.dumps({key_hash("known-secret-0123456789abcdef"): "tenant-a"}),
     )
     assert resolve_tenant("known-secret-0123456789abcdef") == "tenant-a"
+
+
+def test_rejects_api_keys_shorter_than_256_bits_of_token_material():
+    mapping = json.dumps({key_hash("known-secret-0123456789abcdef"): "tenant-a"})
+    with pytest.raises(TenantAuthenticationError, match="32 bytes"):
+        resolve_tenant("too-short", mapping, PEPPER)
