@@ -9,7 +9,7 @@ from backend.app.auth.tenant_context import _digest
 
 
 TENANT_ID = "11111111-1111-4111-8111-111111111111"
-API_KEY = "viewer-cloud-negative-test-key"
+API_KEY = "viewer-cloud-negative-test-key-0123456789abcdef"
 HEADERS = {"X-API-Key": API_KEY}
 TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 SCAN_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
