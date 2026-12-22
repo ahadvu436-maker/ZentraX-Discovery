@@ -15,11 +15,8 @@ class TelemetryStoreError(RuntimeError):
 class PostgresTelemetryStore:
     """Persist events only after validating a live tenant-owned ingest grant."""
     _SOURCE_PROVIDER = {
-        "identity_provider": {"identity"},
         "cloud_control_plane": {"aws", "azure", "gcp"},
         "backup_service": {"aws", "azure", "gcp"},
-        "endpoint_security": {"endpoint"},
-        "platform_worker": {"platform"},
     }
     def __init__(self, *, dsn: str | None = None, connect_factory: Callable[..., Any] | None = None):
         self._dsn = dsn if dsn is not None else os.getenv("ZENTRAX_POSTGRES_DSN")
@@ -40,7 +37,7 @@ class PostgresTelemetryStore:
     def ingest(self, *, tenant_id: str, provider: str, authorization_reference: str,
                events: list[dict[str, Any]], actor_user_id: str | None = None) -> dict[str, int]:
         tenant_id = self._tenant(tenant_id)
-        if provider not in {"aws", "azure", "gcp", "identity", "endpoint", "platform"}:
+        if provider not in {"aws", "azure", "gcp"}:
             raise ValueError("unsupported telemetry provider")
         if not isinstance(authorization_reference, str) or not authorization_reference.strip() or len(authorization_reference) > 500:
             raise ValueError("authorization_reference is required")
@@ -84,8 +81,7 @@ class PostgresTelemetryStore:
                     scopes = {str(x) for x in (subscriptions or [])}
                 elif provider == "gcp":
                     scopes = {str(x) for x in (projects or [])}
-                else:
-                    scopes = {"tenant:" + tenant_id}
+
                 for event in normalized:
                     if event["scope_id"] not in scopes:
                         raise PermissionError("Telemetry event scope is outside the approved grant.")
