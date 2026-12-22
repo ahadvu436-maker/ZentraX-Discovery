@@ -396,3 +396,29 @@ class PostgresCloudScanRepository:
             }
             for row in rows
         ]
+
+
+    def get_previous_scan_id(self, *, tenant_id: str, scan_id: str) -> str | None:
+        """Find the nearest earlier successful scan with the same authorization and exact scope."""
+        tenant_id = self._tenant_uuid(tenant_id)
+        scan_id = str(UUID(scan_id))
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(
+                    """SELECT previous.id
+                       FROM scans current
+                       JOIN scans previous
+                         ON previous.tenant_id=current.tenant_id
+                        AND previous.authorization_reference=current.authorization_reference
+                        AND previous.scope=current.scope
+                        AND previous.created_at < current.created_at
+                        AND previous.status IN ('succeeded', 'partial')
+                       WHERE current.tenant_id=%s AND current.id=%s
+                         AND current.status IN ('succeeded', 'partial')
+                       ORDER BY previous.created_at DESC
+                       LIMIT 1""",
+                    (tenant_id, scan_id),
+                )
+                row = cursor.fetchone()
+        return str(row[0]) if row else None
