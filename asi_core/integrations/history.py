@@ -107,7 +107,6 @@ def compare_scans(current: dict[str, Any], previous: dict[str, Any] | None) -> d
 
     if current.get("status") == "succeeded":
         for key in sorted(previous_findings.keys() - current_findings.keys()):
-            finding = previous_findings[key]
             events.append({
                 "id": f"finding-absent:{key[0]}:{key[1]}", "timestamp": timestamp,
                 "source": "persisted_scan_comparison", "status": "observed",
