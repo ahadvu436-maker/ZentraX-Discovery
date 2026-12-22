@@ -104,7 +104,7 @@ def test_api_rejects_requests_without_a_valid_tenant_key(monkeypatch, tmp_path):
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv(
         "ZENTRAX_TENANT_API_KEY_HASHES",
-        json.dumps({_hash("known-secret-0123456789abcdef"): "tenant-a"}),
+        json.dumps({_hash("known-secret-0123456789abcdefghi"): "tenant-a"}),
     )
     monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"tenant-a": "owner"}))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "unauthorized.db")
@@ -112,5 +112,5 @@ def test_api_rejects_requests_without_a_valid_tenant_key(monkeypatch, tmp_path):
     with TestClient(main.app) as client:
         assert client.get("/api/v1/scans").status_code == 401
         assert client.get(
-            "/api/v1/scans", headers={"X-API-Key": "wrong-secret-0123456789abcdef"}
+            "/api/v1/scans", headers={"X-API-Key": "wrong-secret-0123456789abcdefghi"}
         ).status_code == 401
