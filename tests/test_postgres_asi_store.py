@@ -13,6 +13,7 @@ class Cursor:
     def __init__(self, row=None):
         self.row = row
         self.statements = []
+        self.rowcount = 0
 
     def execute(self, statement, params=None):
         self.statements.append((statement, params))
@@ -56,6 +57,17 @@ def test_memory_write_sets_tenant_context_and_audits():
     assert cursor.statements[0][0].startswith("SELECT set_config('app.tenant_id'")
     assert cursor.statements[0][1] == (TENANT,)
     audit.assert_called_once()
+
+
+def test_expired_memory_cleanup_is_audited():
+    now = datetime.now(timezone.utc)
+    cursor = Cursor(("assistant_context", {"team": "platform"}, None, now))
+    cursor.rowcount = 2
+    store = PostgresASIStore(connect_factory=lambda dsn: Connection(cursor))
+    with patch("backend.app.postgres_asi_store.append_audit_event") as audit:
+        store.put_memory(tenant_id=TENANT, key="assistant_context", value={"team": "platform"})
+    assert any("expires_at <= now()" in statement for statement, _ in cursor.statements)
+    assert any(call.kwargs.get("action") == "asi.memory_expired_purge" for call in audit.call_args_list)
 
 
 def test_memory_value_and_ttl_are_bounded():
