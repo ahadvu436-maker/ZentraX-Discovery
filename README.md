@@ -11,7 +11,7 @@ Read-only, authorization-first cloud infrastructure discovery and resilience ass
 - Deterministic, evidence-backed infrastructure risk rules and backup posture analysis. Backup configuration evidence is not proof of a successful restore.
 - Tenant-scoped CSV/PDF report endpoints and an early-access dashboard for scan inventory, risk, dependency and backup analysis.
 - OIDC authorization-code + PKCE login, browser-bound state, server-side opaque sessions, pre-provisioned tenant membership roles and audited role changes.
-- Versioned, peppered HMAC-SHA256 tenant API-key digests; legacy unkeyed SHA-256 mappings are rejected. Configure `ZENTRAX_TENANT_API_KEY_PEPPER` and `ZENTRAX_TENANT_API_KEY_HASHES` through a managed secret store; see `docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md` for secure key migration.
+- Versioned, peppered HMAC-SHA256 tenant API-key digests; API keys must contain at least 32 bytes of high-entropy token material, and legacy unkeyed SHA-256 mappings are rejected. Configure `ZENTRAX_TENANT_API_KEY_PEPPER` and `ZENTRAX_TENANT_API_KEY_HASHES` through a managed secret store; see `docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md` for secure key migration.
 - Durable PostgreSQL job claiming/lease recovery, worker process, deployment Compose configuration, Prometheus/Alertmanager configuration and CI workflows.
 - PostgreSQL persistence/RLS integration tests, backup/restore checks, encrypted cross-container disaster-recovery drill, Python tests and frontend typecheck/build.
 
