@@ -77,12 +77,12 @@ def resolve_tenant(
     IDs. ZENTRAX_TENANT_API_KEY_PEPPER must be a randomly generated secret of
     at least 32 bytes, stored outside source control in a managed secret store.
     Legacy unkeyed SHA-256 mappings are rejected; reissue credentials and
-    regenerate the mapping during migration. Plaintext keys are never stored.
+    regenerate the mapping during migration. API keys must be at least 32 bytes\n    and generated with cryptographically secure randomness. Plaintext keys are never stored.
     """
     if not isinstance(api_key, str) or not api_key:
         raise TenantAuthenticationError("Missing API key")
     if len(api_key.encode("utf-8")) < _MIN_API_KEY_BYTES:
-        raise TenantAuthenticationError("API key must contain at least 32 bytes of high-entropy token material")
+        raise TenantAuthenticationError("API key must contain at least 32 bytes; use a cryptographically secure random generator")
 
     raw_mapping = mapping_json if mapping_json is not None else os.getenv(
         "ZENTRAX_TENANT_API_KEY_HASHES", ""
