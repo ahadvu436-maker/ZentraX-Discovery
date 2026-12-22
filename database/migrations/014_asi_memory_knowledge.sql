@@ -18,6 +18,10 @@ CREATE POLICY asi_memory_records_tenant_policy ON asi_memory_records
     USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
+CREATE INDEX IF NOT EXISTS idx_asi_memory_expiry
+    ON asi_memory_records (tenant_id, expires_at)
+    WHERE expires_at IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS asi_knowledge_documents (
     id UUID PRIMARY KEY,
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
