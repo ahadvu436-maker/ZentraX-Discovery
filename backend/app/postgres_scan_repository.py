@@ -413,7 +413,7 @@ class PostgresCloudScanRepository:
                         AND previous.authorization_reference=current.authorization_reference
                         AND previous.scope=current.scope
                         AND previous.created_at < current.created_at
-                        AND previous.status IN ('succeeded', 'partial')
+                        AND previous.status = 'succeeded'
                        WHERE current.tenant_id=%s AND current.id=%s
                          AND current.status IN ('succeeded', 'partial')
                        ORDER BY previous.created_at DESC
