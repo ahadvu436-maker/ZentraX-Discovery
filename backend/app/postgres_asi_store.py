@@ -38,6 +38,15 @@ class PostgresASIStore:
             raise ValueError("tenant_id must be a UUID") from exc
 
     @staticmethod
+    def _decoded(value: Any) -> Any:
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return value
+        return value
+
+    @staticmethod
     def _json(value: Any) -> str:
         try:
             encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -80,7 +89,7 @@ class PostgresASIStore:
                     event_data={"key": key, "ttl_enabled": ttl_seconds is not None},
                     actor_user_id=actor_user_id,
                 )
-        stored = row[1] if isinstance(row[1], dict) else json.loads(row[1])
+        stored = self._decoded(row[1])
         return {"key": row[0], "value": stored,
                 "expires_at": row[2].isoformat() if row[2] else None,
                 "updated_at": row[3].isoformat()}
@@ -102,7 +111,7 @@ class PostgresASIStore:
                 row = cursor.fetchone()
         if row is None:
             return None
-        value = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+        value = self._decoded(row[0])
         return {"key": key, "value": value,
                 "expires_at": row[1].isoformat() if row[1] else None,
                 "updated_at": row[2].isoformat()}
