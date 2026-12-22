@@ -42,7 +42,7 @@ class ProviderConfig:
             raise ProviderError("ASI_ONE_MAX_OUTPUT_TOKENS must be an integer") from exc
         if not 128 <= output_tokens <= 2000:
             raise ProviderError("ASI_ONE_MAX_OUTPUT_TOKENS must be between 128 and 2000")
-        return cls(api_key=key, model=model, max_output_tokens=output_tokens)
+        return cls(api_key=key, model=model, timeout_seconds=cls._bounded_timeout(), max_output_tokens=output_tokens)
 
     @staticmethod
     def _bounded_timeout() -> float:
