@@ -608,6 +608,8 @@ def export_persisted_cloud_report_pdf(
     request: Request,
     x_api_key: str | None = Header(default=None),
 ) -> Response:
+    from backend.app.pdf_text import build_text_pdf
+
     tenant_id = _tenant_from_key(x_api_key, request)
     _require_permission(tenant_id, Permission.REPORT_READ)
     report = get_persisted_cloud_report(scan_id, request, x_api_key)
@@ -615,120 +617,50 @@ def export_persisted_cloud_report_pdf(
         tenant_id, "cloud_discovery.report_exported", scan_id,
         report["scan"].get("authorization_reference"), {"format": "pdf"},
     )
-
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import letter
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-
-    def safe(value: Any, limit: int = 500) -> str:
-        return html.escape(str(value)[:limit], quote=False)
-
-    output = io.BytesIO()
-    styles = getSampleStyleSheet()
     scan = report["scan"]
     summary = report["summary"]
-    story = [
-        Paragraph("ZentraX Discovery Cloud Assessment", styles["Title"]),
-        Spacer(1, 10),
-        Paragraph(f"Scan: {safe(scan_id, 128)} · Status: {safe(scan.get('status'), 32)}",
-                  styles["Heading2"]),
-        Paragraph(
-            f"Assets: {summary.get('asset_count', 0)} | "
-            f"Dependencies: {summary.get('dependency_count', 0)} | "
-            f"Findings: {summary.get('finding_count', 0)}",
-            styles["BodyText"],
-        ),
-        Spacer(1, 10),
+    inventory = [
+        f"{asset.get('name') or asset.get('resource_id') or ''} | {asset.get('asset_type') or ''} | {asset.get('provider') or ''} | {asset.get('region') or ''}"
+        for asset in report["assets"][:500]
     ]
-
-    def add_table(title: str, headers: list[str], values: list[list[Any]],
-                  widths: list[int]) -> None:
-        story.append(Paragraph(safe(title, 100), styles["Heading2"]))
-        data = [[Paragraph(safe(cell, 160), styles["BodyText"]) for cell in headers]]
-        for value_row in values:
-            data.append([
-                Paragraph(safe(cell, 500), styles["BodyText"])
-                for cell in value_row
-            ])
-        table = Table(data, repeatRows=1, colWidths=widths)
-        table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("FONTSIZE", (0, 0), (-1, -1), 7),
-        ]))
-        story.extend([table, Spacer(1, 10)])
-
-    inventory_rows = [[
-        asset.get("name") or asset.get("resource_id") or "",
-        asset.get("asset_type") or "",
-        asset.get("provider") or "",
-        asset.get("region") or "",
-    ] for asset in report["assets"][:500]]
-    add_table("Infrastructure inventory (first 500 assets)",
-              ["Asset", "Type", "Provider", "Region"], inventory_rows,
-              [170, 110, 75, 105])
-
-    dependency_rows = [[
-        edge.get("source_asset_id") or "",
-        edge.get("target_asset_id") or "",
-        edge.get("relation") or "",
-        json.dumps(edge.get("evidence") or {}, sort_keys=True, default=str),
-    ] for edge in report["dependencies"][:500]]
-    add_table("Dependency mapping (first 500 edges)",
-              ["Source", "Target", "Relationship", "Evidence"], dependency_rows,
-              [100, 100, 80, 180])
-
+    dependencies = [
+        f"{edge.get('source_asset_id') or ''} -> {edge.get('target_asset_id') or ''} ({edge.get('relation') or ''}) | Evidence: {json.dumps(edge.get('evidence') or {}, sort_keys=True, default=str)}"
+        for edge in report["dependencies"][:500]
+    ]
     backup = report.get("backup_analysis") or {}
-    story.append(Paragraph("Backup & disaster-recovery assessment", styles["Heading2"]))
-    story.append(Paragraph(
-        f"Backup assets: {backup.get('backup_asset_count', 0)} | "
-        f"Restore-test evidence: {safe(backup.get('restore_test_evidence', 'not_provided'), 80)} | "
-        f"RPO/RTO: {safe(backup.get('rpo_rto_assessment', 'not_assessed'), 180)}",
-        styles["BodyText"],
-    ))
-    story.append(Spacer(1, 8))
-
     risk = report.get("risk_analysis") or {}
-    story.append(Paragraph("Infrastructure risk assessment", styles["Heading2"]))
-    story.append(Paragraph(
-        f"Findings: {risk.get('finding_count', len(report['findings']))} | "
-        f"Severity counts: {safe(json.dumps(risk.get('severity_counts') or {}, sort_keys=True), 220)}",
-        styles["BodyText"],
-    ))
-    story.append(Spacer(1, 8))
-
-    finding_rows = [[
-        finding.get("severity", "info"),
-        finding.get("message") or finding.get("code") or "Finding",
-        json.dumps(finding.get("evidence") or {}, sort_keys=True, default=str),
-    ] for finding in report["findings"][:500]]
-    add_table("Evidence-backed findings (first 500)",
-              ["Severity", "Finding", "Evidence"], finding_rows,
-              [55, 175, 225])
-
-    dependency_analysis = report.get("dependency_analysis") or {}
-    unresolved = dependency_analysis.get("unresolved_references") or []
-    story.append(Paragraph(
-        f"Unresolved dependency references: {len(unresolved)}",
-        styles["BodyText"],
-    ))
-    story.append(Spacer(1, 8))
-    story.append(Paragraph("Collection errors", styles["Heading2"]))
-    for error in report["collection_errors"][:100]:
-        story.append(Paragraph(safe(error, 500), styles["BodyText"]))
-    story.append(Paragraph("Limitations", styles["Heading2"]))
-    for limitation in report["limitations"][:100]:
-        story.append(Paragraph(safe(limitation, 500), styles["BodyText"]))
-    story.append(Paragraph(
-        "This report is read-only collected evidence, not a security certification "
-        "or proof of successful recovery.", styles["Italic"]
-    ))
-    SimpleDocTemplate(output, pagesize=letter, title="ZentraX Discovery Cloud Assessment").build(story)
+    findings = [
+        f"[{finding.get('severity', 'info')}] {finding.get('message') or finding.get('code') or 'Finding'} | Evidence: {json.dumps(finding.get('evidence') or {}, sort_keys=True, default=str)}"
+        for finding in report["findings"][:500]
+    ]
+    sections = [
+        ("Scan summary", [
+            f"Scan ID: {scan_id} | Status: {scan.get('status')}",
+            f"Assets: {summary.get('asset_count', 0)} | Dependencies: {summary.get('dependency_count', 0)} | Findings: {summary.get('finding_count', 0)}",
+        ]),
+        ("Infrastructure inventory (first 500)", inventory or ["No inventory records."]),
+        ("Dependency mapping (first 500)", dependencies or ["No dependency records."]),
+        ("Backup and disaster-recovery assessment", [
+            f"Backup assets: {backup.get('backup_asset_count', 0)}",
+            f"Restore-test evidence: {backup.get('restore_test_evidence', 'not_provided')}",
+            f"RPO/RTO: {backup.get('rpo_rto_assessment', 'not_assessed')}",
+        ]),
+        ("Infrastructure risk assessment", [
+            f"Findings: {risk.get('finding_count', len(report['findings']))}",
+            f"Severity counts: {json.dumps(risk.get('severity_counts') or {}, sort_keys=True)}",
+        ]),
+        ("Evidence-backed findings (first 500)", findings or ["No findings."]),
+        ("Dependency analysis", [
+            f"Unresolved dependency references: {len((report.get('dependency_analysis') or {}).get('unresolved_references') or [])}"
+        ]),
+        ("Collection errors", list(report["collection_errors"][:100])),
+        ("Limitations", list(report["limitations"][:100]) + [
+            "This report is read-only collected evidence, not a security certification or proof of successful recovery."
+        ]),
+    ]
+    pdf = build_text_pdf("ZentraX Discovery Cloud Assessment", sections)
     return Response(
-        content=output.getvalue(),
+        content=pdf,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'},
     )
