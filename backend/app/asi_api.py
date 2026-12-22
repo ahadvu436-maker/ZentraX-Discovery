@@ -36,7 +36,8 @@ class AnalysisRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    prompt: str = Field(min_length=1, max_length=20000)
+    prompt: str = Field(min_length=1, max_length=12000)
+    scan_id: str | None = Field(default=None, max_length=36)
     model_tier: Literal["fast", "standard", "deep"] = "standard"
 
     @field_validator("prompt")
