@@ -1,17 +1,16 @@
-import hmac
 import json
 
 from fastapi.testclient import TestClient
 
 from backend.app import main
+from backend.app.auth.tenant_context import _digest
 
 
 TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 
 
 def _hash(value: str) -> str:
-    digest = hmac.new(TEST_PEPPER.encode(), value.encode("utf-8"), digestmod="sha256").hexdigest()
-    return f"hmac-sha256:v1:{digest}"
+    return _digest(value, TEST_PEPPER.encode())
 
 
 def test_two_tenants_are_isolated_across_all_scan_resources(monkeypatch, tmp_path):
