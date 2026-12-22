@@ -34,7 +34,7 @@ jobs:
           cp .env.example .env
           docker compose -f docker-compose.enterprise.yml config --quiet
           docker build --tag zentrax-discovery:ci .
-          docker run --rm --entrypoint python zentrax-discovery:ci -c "import importlib.util; assert importlib.util.find_spec('pytest') is None, 'pytest must not be installed in the runtime image'"
+          docker run --rm --entrypoint python zentrax-discovery:ci -c "import importlib.util; assert importlib.util.find_spec('pytest') is None, 'pytest must not be installed in the runtime image'; assert importlib.util.find_spec('PIL') is None, 'Pillow must not be installed until the patched release is available'; from reportlab.platypus import Paragraph, SimpleDocTemplate, Table"
       - name: Validate Prometheus configuration and alert rules
         run: |
           docker run --rm --entrypoint=/bin/promtool -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v2.54.1 check config /etc/prometheus/prometheus.yml
