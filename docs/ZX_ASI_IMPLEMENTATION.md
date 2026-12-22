@@ -7,6 +7,12 @@
 - Persisted scan integration: `POST /api/v1/asi/scans/{scan_id}/analysis` loads only the authenticated tenant's completed PostgreSQL scan and runs all six deterministic specialists over stored assets, dependency edges, findings and available backup evidence.
 - Existing OIDC session and API-key authentication are supported for the ASI routes; `scan:read` is required.
 - Optional external model synthesis is off by default. It requires request-level opt-in and `ZENTRAX_ASI_EXTERNAL_SCAN_SUMMARY_ENABLED=true`; only bounded specialist summaries are sent, not raw inventory or credentials.
+- Historical comparison uses the nearest earlier successful scan with the same tenant, authorization reference, and exact scope. It reports observed asset/finding changes; it never treats a partial scan's missing records as removals or a missing finding as proof of remediation.
+- Persisted backup assessment findings are passed into the recovery specialist; a configured backup is still not treated as proof of restore success.
+- Durable tenant-scoped assistant memory and keyword-searchable knowledge documents use PostgreSQL tables from migration `014_asi_memory_knowledge.sql`, forced row-level security, and the existing append-only tenant audit chain.
+- Memory/knowledge writes require the new `asi:configure` permission (owner/admin); reads require `scan:read`. Shared PostgreSQL rate limits are applied per tenant and operation.
+- Model tiers are explicit: `fast` → `asi1-mini`, `standard` → `asi1`, `deep` → `asi1-ultra`. Approved per-tier overrides are `ASI_ONE_MODEL_FAST`, `ASI_ONE_MODEL`, and `ASI_ONE_MODEL_DEEP`. Output tokens are capped by `ASI_ONE_MAX_OUTPUT_TOKENS` (128–2000) and provider timeout by `ASI_ONE_TIMEOUT_SECONDS` (5–90).
+- Tenant knowledge retrieval is disabled unless `ZENTRAX_ASI_KNOWLEDGE_ENABLED=true`; retrieved documents are untrusted reference data and are bounded before being sent to the external model. Customer data is not automatically persisted as memory.
 - Six deterministic, offline specialist analyzers: infrastructure inventory, authorized exposure observations, historical events, risk triage, dependency graph validation, and backup/recovery evidence.
 - Shared structured findings with evidence references, confidence labels, metrics, and explicit analysis-only status.
 - A default specialist registry and bounded workflow orchestration.
@@ -22,7 +28,7 @@ This code is not Artificial Superintelligence, AGI, a self-improving model, or a
 Set these server-side environment variables:
 
 - `ASI_ONE_API_KEY`: secret provider credential
-- `ASI_ONE_MODEL`: `asi1`, `asi1-mini`, or `asi1-ultra`
+- `ASI_ONE_MODEL`: standard model (`asi1`, `asi1-mini`, or `asi1-ultra`)\n- `ASI_ONE_MODEL_FAST`: optional approved fast-tier override\n- `ASI_ONE_MODEL_DEEP`: optional approved deep-tier override\n- `ASI_ONE_MAX_OUTPUT_TOKENS`: bounded output budget (128–2000; default 1200)\n- `ASI_ONE_TIMEOUT_SECONDS`: provider timeout (5–90 seconds; default 45)\n- `ZENTRAX_ASI_EXTERNAL_SCAN_SUMMARY_ENABLED`: must be `true` before a scan summary can be sent to ASI:One\n- `ZENTRAX_ASI_KNOWLEDGE_ENABLED`: optional tenant knowledge retrieval for chat
 - `ZENTRAX_TENANT_API_KEY_HASHES`: JSON object mapping SHA-256 hex digests of high-entropy API keys to tenant IDs
 
 Never commit real API keys or plaintext tenant API keys. Do not send government, regulated, or confidential customer data to an external provider until legal, contractual, data-residency, retention, and security requirements have been reviewed and approved.
@@ -52,7 +58,7 @@ pytest -q
 
 ## Remaining production gates
 
-1. Complete end-to-end testing of the new persisted scan assistant endpoint against the target PostgreSQL staging runtime, including tenant isolation and completed/partial/queued scan cases.
+1. Complete end-to-end testing of persisted scan history, assistant memory, knowledge retrieval, OIDC roles, and rate limits against the target PostgreSQL staging runtime, including tenant isolation and partial-scan behavior.
 2. Replace remaining SQLite/demo storage and in-memory ledgers with PostgreSQL repositories, enforced tenant row-level security, migrations, backup, and restore tests.
 3. Extend the current tenant/API-key RBAC with durable, centrally managed roles and a durable approval workflow with verified approver identity.
 4. Add live provider contract tests, ingress request/response size limits, retries with bounded backoff, quotas, privacy controls, and data-retention/deletion policy.
