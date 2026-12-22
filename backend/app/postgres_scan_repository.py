@@ -408,12 +408,20 @@ class PostgresCloudScanRepository:
                 cursor.execute(
                     """SELECT previous.id
                        FROM scans current_scan
+                       JOIN cloud_discovery_jobs current_job
+                         ON current_job.tenant_id=current_scan.tenant_id
+                        AND current_job.scan_id=current_scan.id
                        JOIN scans previous
                          ON previous.tenant_id=current_scan.tenant_id
                         AND previous.authorization_reference=current_scan.authorization_reference
                         AND previous.scope=current_scan.scope
                         AND previous.created_at < current_scan.created_at
                         AND previous.status = 'succeeded'
+                       JOIN cloud_discovery_jobs previous_job
+                         ON previous_job.tenant_id=previous.tenant_id
+                        AND previous_job.scan_id=previous.id
+                        AND previous_job.grant_id=current_job.grant_id
+                        AND previous_job.provider=current_job.provider
                        WHERE current_scan.tenant_id=%s AND current_scan.id=%s
                          AND current_scan.status IN ('succeeded', 'partial')
                        ORDER BY previous.created_at DESC
