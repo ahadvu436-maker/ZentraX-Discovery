@@ -65,4 +65,5 @@ def test_postgres_history_uses_only_same_authorization_and_exact_scope():
         assert any(event["event_type"] == "finding_new" for event in analysis["historical_comparison"]["events"])
     finally:
         with psycopg.connect(ADMIN_DSN) as admin:
-            admin.execute("DELETE FROM scans WHERE tenant_id=%s AND id = ANY(%s::uuid[])", (tenant_id, created_scan_ids))
+            for scan_id in created_scan_ids:
+                admin.execute("DELETE FROM scans WHERE tenant_id=%s AND id=%s", (tenant_id, scan_id))
