@@ -1,7 +1,6 @@
 """Resolve API credentials to tenant IDs without storing plaintext API keys."""
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import os
@@ -13,11 +12,14 @@ class TenantAuthenticationError(Exception):
 
 
 _TENANT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
+_HMAC_SHA256_V1 = re.compile(r"^hmac-sha256:v1:([0-9a-fA-F]{64})$")
+_MIN_PEPPER_BYTES = 32
 
 
-def _digest(api_key: str) -> str:
-    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+def _digest(api_key: str, pepper: bytes) -> str:
+    """Return a versioned keyed digest for a high-entropy API credential."""
+    value = hmac.new(pepper, api_key.encode("utf-8"), digestmod="sha256").hexdigest()
+    return f"hmac-sha256:v1:{value}"
 
 
 def _load_mapping(raw_mapping: str) -> dict[str, str]:
@@ -43,13 +45,15 @@ def _load_mapping(raw_mapping: str) -> dict[str, str]:
 
     validated: dict[str, str] = {}
     seen_digests: set[str] = set()
-    for digest, tenant_id in mapping.items():
-        if not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest):
-            raise TenantAuthenticationError("Tenant authentication configuration is invalid")
+    for encoded_digest, tenant_id in mapping.items():
+        if not isinstance(encoded_digest, str) or not _HMAC_SHA256_V1.fullmatch(encoded_digest):
+            raise TenantAuthenticationError(
+                "Tenant authentication configuration must use versioned HMAC-SHA256 digests"
+            )
         if not isinstance(tenant_id, str) or not _TENANT_ID.fullmatch(tenant_id):
             raise TenantAuthenticationError("Tenant authentication configuration is invalid")
 
-        normalized_digest = digest.lower()
+        normalized_digest = encoded_digest.lower()
         if normalized_digest in seen_digests:
             raise TenantAuthenticationError("Tenant authentication configuration is ambiguous")
         seen_digests.add(normalized_digest)
@@ -58,12 +62,18 @@ def _load_mapping(raw_mapping: str) -> dict[str, str]:
     return validated
 
 
-def resolve_tenant(api_key: str | None, mapping_json: str | None = None) -> str:
-    """Return the tenant bound to an API key hash; fail closed on all errors.
+def resolve_tenant(
+    api_key: str | None,
+    mapping_json: str | None = None,
+    pepper: str | bytes | None = None,
+) -> str:
+    """Resolve a tenant using a versioned HMAC digest and a server-held pepper.
 
-    ZENTRAX_TENANT_API_KEY_HASHES must be a JSON object mapping SHA-256
-    hex digests of high-entropy API keys to validated tenant IDs. Plaintext
-    keys are never accepted in the mapping and should never be logged or committed.
+    ZENTRAX_TENANT_API_KEY_HASHES maps hmac-sha256:v1:<hex> digests to tenant
+    IDs. ZENTRAX_TENANT_API_KEY_PEPPER must be a randomly generated secret of
+    at least 32 bytes, stored outside source control in a managed secret store.
+    Legacy unkeyed SHA-256 mappings are rejected; reissue credentials and
+    regenerate the mapping during migration. Plaintext keys are never stored.
     """
     if not isinstance(api_key, str) or not api_key:
         raise TenantAuthenticationError("Missing API key")
@@ -74,8 +84,21 @@ def resolve_tenant(api_key: str | None, mapping_json: str | None = None) -> str:
     if not raw_mapping:
         raise TenantAuthenticationError("Tenant authentication is not configured")
 
+    configured_pepper = pepper if pepper is not None else os.getenv(
+        "ZENTRAX_TENANT_API_KEY_PEPPER", ""
+    )
+    if isinstance(configured_pepper, str):
+        pepper_bytes = configured_pepper.encode("utf-8")
+    elif isinstance(configured_pepper, bytes):
+        pepper_bytes = configured_pepper
+    else:
+        raise TenantAuthenticationError("Tenant API-key pepper is not configured")
+
+    if len(pepper_bytes) < _MIN_PEPPER_BYTES:
+        raise TenantAuthenticationError("Tenant API-key pepper must contain at least 32 bytes")
+
     mapping = _load_mapping(raw_mapping)
-    supplied_digest = _digest(api_key)
+    supplied_digest = _digest(api_key, pepper_bytes)
     matched_tenant: str | None = None
     for expected_digest, tenant_id in mapping.items():
         if hmac.compare_digest(supplied_digest, expected_digest):
