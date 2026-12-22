@@ -14,8 +14,8 @@ def _hash(value: str) -> str:
 
 
 def test_two_tenants_are_isolated_across_all_scan_resources(monkeypatch, tmp_path):
-    key_a = "tenant-a-test-secret"
-    key_b = "tenant-b-test-secret"
+    key_a = "tenant-a-test-secret-0123456789abcdef"
+    key_b = "tenant-b-test-secret-0123456789abcdef"
     mapping = {_hash(key_a): "tenant-a", _hash(key_b): "tenant-b"}
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps(mapping))
@@ -104,7 +104,7 @@ def test_api_rejects_requests_without_a_valid_tenant_key(monkeypatch, tmp_path):
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv(
         "ZENTRAX_TENANT_API_KEY_HASHES",
-        json.dumps({_hash("known-secret"): "tenant-a"}),
+        json.dumps({_hash("known-secret-0123456789abcdef"): "tenant-a"}),
     )
     monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({"tenant-a": "owner"}))
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "unauthorized.db")
@@ -112,5 +112,5 @@ def test_api_rejects_requests_without_a_valid_tenant_key(monkeypatch, tmp_path):
     with TestClient(main.app) as client:
         assert client.get("/api/v1/scans").status_code == 401
         assert client.get(
-            "/api/v1/scans", headers={"X-API-Key": "wrong-secret"}
+            "/api/v1/scans", headers={"X-API-Key": "wrong-secret-0123456789abcdef"}
         ).status_code == 401
