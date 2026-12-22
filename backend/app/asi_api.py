@@ -7,6 +7,7 @@ import os
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
+from typing import Literal
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.security.rbac import Permission, AuthorizationError, authorize
@@ -36,6 +37,7 @@ class AnalysisRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=20000)
+    model_tier: Literal["fast", "standard", "deep"] = "standard"
 
     @field_validator("prompt")
     @classmethod
@@ -52,6 +54,7 @@ class ScanAssistantRequest(BaseModel):
         max_length=4000,
     )
     include_ai_summary: bool = False
+    model_tier: Literal["fast", "standard", "deep"] = "standard"
 
     @field_validator("question")
     @classmethod
@@ -99,6 +102,19 @@ def _authorize_scan_read(request: Request, tenant_id: str) -> None:
         raise HTTPException(status_code=403, detail="Insufficient role permissions.")
 
 
+def _enforce_rate_limit(tenant_id: str, action: str, *, limit: int) -> None:
+    """Apply a cross-process tenant-scoped PostgreSQL quota; fail closed."""
+    try:
+        from backend.app.postgres_rate_limiter import PostgresRateLimiter
+        allowed = PostgresRateLimiter(limit=limit, window_seconds=60).allow(
+            f"asi:{tenant_id}:{action}"
+        )
+    except Exception:
+        raise HTTPException(status_code=503, detail="Assistant rate-limit service is unavailable.")
+    if not allowed:
+        raise HTTPException(status_code=429, detail="Assistant request limit reached; retry after the current minute.")
+
+
 @router.post("/chat")
 def chat(
     payload: ChatRequest,
@@ -111,8 +127,9 @@ def chat(
     receives the prompt; review data residency and contractual controls first.
     """
     _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "chat", limit=10)
     try:
-        provider = ASIOneProvider(ProviderConfig.from_env())
+        provider = ASIOneProvider(ProviderConfig.from_env(tier=payload.model_tier))
         return IntelligenceService(provider).ask(tenant_id=tenant_id, prompt=payload.prompt)
     except ProviderError as exc:
         message = str(exc)
@@ -128,6 +145,7 @@ def analyze(
 ) -> dict:
     """Run deterministic, offline specialist analyses on supplied evidence."""
     _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "offline-analysis", limit=30)
     try:
         outcome = _workflow.run(tenant_id, payload.tasks)
     except (ValueError, LookupError) as exc:
@@ -148,6 +166,7 @@ def analyze_persisted_discovery_scan(
 ) -> dict:
     """Run all ZX-ASI specialists against one persisted, tenant-owned Discovery scan."""
     _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "scan-analysis", limit=10)
     if not os.getenv("ZENTRAX_POSTGRES_DSN"):
         raise HTTPException(status_code=503, detail="Persisted scan analysis requires the PostgreSQL runtime.")
     try:
@@ -210,7 +229,7 @@ def analyze_persisted_discovery_scan(
             f"SPECIALIST_OUTPUT: {json.dumps(compact_evidence, sort_keys=True, default=str)[:24000]}"
         )
         try:
-            provider = ASIOneProvider(ProviderConfig.from_env())
+            provider = ASIOneProvider(ProviderConfig.from_env(tier=payload.model_tier))
             model_response = IntelligenceService(provider).ask(tenant_id=tenant_id, prompt=prompt)
             response["assistant_answer"] = model_response["answer"]
             response["assistant_provider"] = model_response["provider"]
