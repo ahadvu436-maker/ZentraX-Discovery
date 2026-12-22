@@ -1,14 +1,18 @@
-import hashlib
 import json
 
 from fastapi.testclient import TestClient
 
 from backend.app import main
+from backend.app.auth.tenant_context import _digest
+
+
+TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 
 
 def test_scan_authorization_reference_and_scope_are_retained_in_audit(monkeypatch, tmp_path):
-    api_key = "authorization-audit-test-key"
-    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    api_key = "authorization-audit-test-key-0123456789abcdef"
+    key_hash = _digest(api_key, TEST_PEPPER.encode())
+    monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv(
         "ZENTRAX_TENANT_API_KEY_HASHES",
         json.dumps({key_hash: "audit-tenant"}),

@@ -37,3 +37,51 @@
 .analysis-limitations{margin:0;padding-left:18px;color:#8495ac;font-size:9px;line-height:1.7}
 .analysis-note{margin:0;color:#8293aa;font-size:9px;line-height:1.6}
 @media(max-width:760px){.dependency-selection{align-items:flex-start;flex-direction:column;gap:7px}.analysis-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* ZX-ASI Discovery Assistant */
+.assistant-scan-context{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #2a3b52;background:#101c2c;border-radius:7px;color:#9fb0c7;font-size:9px}
+.assistant-scan-context span{display:flex;align-items:center;gap:7px}
+.assistant-scan-context svg{color:var(--gold)}
+.assistant-form{display:flex;flex-direction:column;gap:10px;margin:15px 0 18px}
+.assistant-form>label:first-child{font-size:10px;color:#c5d2e3;font-weight:600}
+.assistant-form textarea{width:100%;resize:vertical;min-height:90px;border:1px solid #2a3a50;background:#0a1321;color:#e3eaf4;border-radius:7px;padding:11px;outline:none;font:11px/1.6 'DM Sans',sans-serif}
+.assistant-form textarea:focus{border-color:#6389be;box-shadow:0 0 0 2px #6389be22}
+.assistant-opt-in{display:flex;align-items:flex-start;gap:8px;color:#8799b0;font-size:9px;line-height:1.6}
+.assistant-opt-in input{margin:1px 0 0;accent-color:#d8b56d}
+.assistant-form .primary-button{align-self:flex-start}
+.assistant-results{display:flex;flex-direction:column;gap:12px}
+.assistant-model-answer{padding:14px;border:1px solid #5b4b2e;background:#211e19;border-radius:8px}
+.assistant-model-answer>b,.assistant-model-answer>small{display:block}
+.assistant-model-answer>b{font-size:11px;color:#e4c77f}
+.assistant-model-answer p{font-size:11px;line-height:1.7;color:#e1e5ed;white-space:pre-wrap;margin:8px 0}
+.assistant-model-answer small{font-size:9px;color:#ad9c7b}
+.assistant-specialists{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.assistant-specialist{border:1px solid #2a3a50;background:#101a29;border-radius:8px;padding:11px 12px;min-width:0}
+.assistant-specialist summary{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;color:#dce5f0;font-size:10px;font-weight:700;text-transform:capitalize}
+.assistant-specialist summary small{font-size:8px;color:#93a4bb;font-weight:400}
+.assistant-specialist>p{font-size:9px;color:#9aa9bd;line-height:1.6;margin:9px 0}
+.assistant-finding-list{display:flex;flex-direction:column;gap:8px}
+.assistant-finding{display:flex;align-items:flex-start;gap:9px;padding-top:8px;border-top:1px solid #263448}
+.assistant-finding>div{min-width:0}
+.assistant-finding b{font-size:9px;color:#dce5ef}
+.assistant-finding p,.assistant-finding small{display:block;font-size:8px;line-height:1.6;color:#93a2b6;margin:4px 0 0;overflow-wrap:anywhere}
+.assistant-finding small:last-child{color:#7890ad}
+.assistant-no-findings{font-size:9px;color:#8192a9}
+.assistant-limitations{padding:11px 13px;border:1px solid #2a3a50;border-radius:7px;background:#0d1725;color:#93a3b9;font-size:9px}
+.assistant-limitations b{color:#c6d2e2}
+.assistant-limitations ul{margin:7px 0 0;padding-left:17px;line-height:1.7}
+@media(max-width:760px){.assistant-specialists{grid-template-columns:1fr}.assistant-scan-context{flex-direction:column}}
+
+.assistant-model-label{font-size:10px;color:#c5d2e3;font-weight:600}
+.assistant-form select{width:min(100%,320px);border:1px solid #2a3a50;background:#0a1321;color:#dce5f0;border-radius:7px;padding:9px;font-size:10px}
+.assistant-history{display:flex;flex-direction:column;gap:9px;padding:12px;border:1px solid #2a3a50;background:#0d1725;border-radius:8px}
+.assistant-history-heading{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.assistant-history-heading b{font-size:10px;color:#dce5f0}
+.assistant-history-heading small,.assistant-history-limit{font-size:8px;color:#8295ad}
+.assistant-history-event{display:flex;gap:9px;padding-top:8px;border-top:1px solid #263448}
+.assistant-history-event>div{min-width:0}
+.assistant-history-event b{font-size:9px;color:#dce5ef;text-transform:capitalize}
+.assistant-history-event p{font-size:9px;color:#9aa9bd;line-height:1.5;margin:4px 0}
+.assistant-history-event small{font-size:8px;color:#7890ad;overflow-wrap:anywhere}
+.assistant-history-limit{line-height:1.5}

@@ -21,14 +21,38 @@ class ProviderConfig:
     max_output_tokens: int = 1200
 
     @classmethod
-    def from_env(cls) -> "ProviderConfig":
+    def from_env(cls, *, tier: str = "standard") -> "ProviderConfig":
         key = os.getenv("ASI_ONE_API_KEY", "").strip()
         if not key:
             raise ProviderError("ASI_ONE_API_KEY is not configured")
-        model = os.getenv("ASI_ONE_MODEL", "asi1").strip()
+        if tier not in {"fast", "standard", "deep"}:
+            raise ProviderError("model tier must be fast, standard, or deep")
+        defaults = {"fast": "asi1-mini", "standard": "asi1", "deep": "asi1-ultra"}
+        env_keys = {
+            "fast": "ASI_ONE_MODEL_FAST",
+            "standard": "ASI_ONE_MODEL",
+            "deep": "ASI_ONE_MODEL_DEEP",
+        }
+        model = os.getenv(env_keys[tier], defaults[tier]).strip()
         if model not in {"asi1", "asi1-mini", "asi1-ultra"}:
-            raise ProviderError("ASI_ONE_MODEL must be asi1, asi1-mini, or asi1-ultra")
-        return cls(api_key=key, model=model)
+            raise ProviderError("Configured ASI:One model is not in the approved model allowlist")
+        try:
+            output_tokens = int(os.getenv("ASI_ONE_MAX_OUTPUT_TOKENS", "1200"))
+        except ValueError as exc:
+            raise ProviderError("ASI_ONE_MAX_OUTPUT_TOKENS must be an integer") from exc
+        if not 128 <= output_tokens <= 2000:
+            raise ProviderError("ASI_ONE_MAX_OUTPUT_TOKENS must be between 128 and 2000")
+        return cls(api_key=key, model=model, timeout_seconds=cls._bounded_timeout(), max_output_tokens=output_tokens)
+
+    @staticmethod
+    def _bounded_timeout() -> float:
+        try:
+            timeout = float(os.getenv("ASI_ONE_TIMEOUT_SECONDS", "45"))
+        except ValueError as exc:
+            raise ProviderError("ASI_ONE_TIMEOUT_SECONDS must be numeric") from exc
+        if not 5 <= timeout <= 90:
+            raise ProviderError("ASI_ONE_TIMEOUT_SECONDS must be between 5 and 90")
+        return timeout
 
 
 class ASIOneProvider:
@@ -63,11 +87,12 @@ class ASIOneProvider:
         )
         try:
             with urlopen(request, timeout=self._config.timeout_seconds) as response:
-                result = json.loads(response.read().decode("utf-8"))
+                result = json.loads(response.read(2_000_001).decode("utf-8"))
         except HTTPError as exc:
-            # Do not return provider bodies: they may contain sensitive request data.
             raise ProviderError(f"ASI:One request failed with HTTP {exc.code}") from None
         except (URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
+            raise ProviderError("ASI:One is unavailable or returned an invalid response") from None
+        except OSError:
             raise ProviderError("ASI:One is unavailable or returned an invalid response") from None
 
         try:
@@ -76,4 +101,6 @@ class ASIOneProvider:
             raise ProviderError("ASI:One response did not contain an assistant message") from None
         if not isinstance(answer, str) or not answer.strip():
             raise ProviderError("ASI:One returned an empty assistant message")
+        if len(answer) > 20000:
+            raise ProviderError("ASI:One response exceeded the configured response bound")
         return answer

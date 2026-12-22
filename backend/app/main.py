@@ -243,10 +243,10 @@ def init_db() -> None:
         );
         """)
 
-async def tenant(request: Request, x_api_key: str | None = Header(default=None)) -> str:
-    if x_api_key:
+async def tenant(request: Request, credential_token: str | None = Header(default=None, alias="X-API-Key")) -> str:
+    if credential_token:
         try:
-            tenant_id = resolve_tenant(x_api_key)
+            tenant_id = resolve_tenant(credential_token)
         except TenantAuthenticationError:
             raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
     else:
@@ -468,42 +468,25 @@ def _pdf_safe_text(value: Any, *, limit: int = 500) -> str:
 
 @app.get("/api/v1/scans/{scan_id}/report.pdf")
 def export_report_pdf(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> Response:
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import letter
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from backend.app.pdf_text import build_text_pdf
 
     report = get_report(scan_id, tenant_id)
-    output = io.BytesIO()
-    styles = getSampleStyleSheet()
-    story = [Paragraph("ZentraX Discovery Assessment", styles["Title"]), Spacer(1, 12)]
     summary = report["summary"]
-    story.append(Paragraph(f"Scan: {_pdf_safe_text(scan_id, limit=128)}", styles["Heading2"]))
-    story.append(Paragraph(
-        f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}",
-        styles["BodyText"],
-    ))
-    story.append(Spacer(1, 12))
-    story.append(Paragraph("Findings (first 500)", styles["Heading2"]))
-    rows = [["Severity", "Finding", "Evidence"]]
-    for finding in report["findings"][:500]:
-        evidence = json.dumps(finding["evidence"], sort_keys=True, ensure_ascii=True)
-        rows.append([
-            _pdf_safe_text(finding["severity"], limit=32),
-            _pdf_safe_text(finding["title"], limit=240),
-            _pdf_safe_text(evidence, limit=500),
-        ])
-    table = Table(rows, repeatRows=1, colWidths=[65, 175, 260])
-    table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26364a")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.4, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("FONTSIZE", (0, 0), (-1, -1), 8)]))
-    story.append(table)
-    story.append(Spacer(1, 12))
-    story.append(Paragraph("Limitations", styles["Heading2"]))
-    for limitation in report["limitations"][:50]:
-        story.append(Paragraph(_pdf_safe_text(limitation, limit=500), styles["BodyText"]))
-    story.append(Paragraph("This report is evidence from a read-only discovery scan, not a security certification or proof of successful recovery.", styles["Italic"]))
-    SimpleDocTemplate(output, pagesize=letter, title="ZentraX Discovery Assessment").build(story)
-    return Response(content=output.getvalue(), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'})
-
+    sections = [
+        ("Scan summary", [
+            f"Scan ID: {scan_id}",
+            f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}",
+        ]),
+        ("Findings (first 500)", [
+            f"[{finding['severity']}] {finding['title']} | Evidence: {json.dumps(finding['evidence'], sort_keys=True, default=str)}"
+            for finding in report["findings"][:500]
+        ]),
+        ("Limitations", list(report["limitations"][:50]) + [
+            "This report is evidence from a read-only discovery scan, not a security certification or proof of successful recovery."
+        ]),
+    ]
+    pdf = build_text_pdf("ZentraX Discovery Assessment", sections)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'})
 
 @app.get("/api/v1/audit")
 def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.AUDIT_READ))) -> list[dict]:

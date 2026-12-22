@@ -6,6 +6,7 @@ class RecoveryAgent:
 
     def analyze(self, payload: dict):
         backups = records(payload, "backups")
+        backup_findings = records(payload, "findings", maximum=1000)
         findings = []
         for index, backup in enumerate(backups):
             backup_ref = ref(backup, f"backup-{index}")
@@ -31,5 +32,20 @@ class RecoveryAgent:
                 findings.append(Finding("RECOVERY_OBJECTIVES_UNMEASURED", "medium", "RTO/RPO measurements missing",
                     "Recovery time and recovery point objectives require measured exercise evidence, not targets.",
                     (backup_ref,), "high"))
-        return result(self.name, f"Reviewed {len(backups)} backup records; no restore or mutation was performed.", findings,
-                      metrics={"backup_records": len(backups), "restore_actions": 0})
+        for index, item in enumerate(backup_findings):
+            code = str(item.get("code") or "BACKUP_EVIDENCE_REVIEW")[:120]
+            severity = str(item.get("severity") or "info").lower()
+            if severity not in {"critical", "high", "medium", "low", "info"}:
+                severity = "info"
+            evidence = item.get("asset_id") or item.get("id") or f"backup-finding-{index}"
+            findings.append(Finding(
+                code,
+                severity,
+                code.replace("_", " ").title(),
+                str(item.get("message") or "Persisted backup assessment finding requires owner review."),
+                (str(evidence)[:200],),
+                "medium",
+                "Validate the persisted backup evidence with the service owner; configuration findings do not prove restore failure.",
+            ))
+        return result(self.name, f"Reviewed {len(backups)} backup records and {len(backup_findings)} persisted backup findings; no restore or mutation was performed.", findings,
+                      metrics={"backup_records": len(backups), "persisted_backup_findings": len(backup_findings), "restore_actions": 0})

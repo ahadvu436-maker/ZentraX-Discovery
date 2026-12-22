@@ -396,3 +396,37 @@ class PostgresCloudScanRepository:
             }
             for row in rows
         ]
+
+
+    def get_previous_scan_id(self, *, tenant_id: str, scan_id: str) -> str | None:
+        """Find the nearest earlier successful scan with the same authorization and exact scope."""
+        tenant_id = self._tenant_uuid(tenant_id)
+        scan_id = str(UUID(scan_id))
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(
+                    """SELECT previous.id
+                       FROM scans current_scan
+                       JOIN cloud_discovery_jobs current_job
+                         ON current_job.tenant_id=current_scan.tenant_id
+                        AND current_job.scan_id=current_scan.id
+                       JOIN scans previous
+                         ON previous.tenant_id=current_scan.tenant_id
+                        AND previous.authorization_reference=current_scan.authorization_reference
+                        AND previous.scope=current_scan.scope
+                        AND previous.created_at < current_scan.created_at
+                        AND previous.status = 'succeeded'
+                       JOIN cloud_discovery_jobs previous_job
+                         ON previous_job.tenant_id=previous.tenant_id
+                        AND previous_job.scan_id=previous.id
+                        AND previous_job.grant_id=current_job.grant_id
+                        AND previous_job.provider=current_job.provider
+                       WHERE current_scan.tenant_id=%s AND current_scan.id=%s
+                         AND current_scan.status IN ('succeeded', 'partial')
+                       ORDER BY previous.created_at DESC
+                       LIMIT 1""",
+                    (tenant_id, scan_id),
+                )
+                row = cursor.fetchone()
+        return str(row[0]) if row else None

@@ -31,5 +31,22 @@ class ProviderServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_messages("ok", "")
 
+
+    def test_model_tiers_route_only_to_approved_models(self):
+        with patch.dict("os.environ", {"ASI_ONE_API_KEY": "test-key"}, clear=True):
+            self.assertEqual(ProviderConfig.from_env(tier="fast").model, "asi1-mini")
+            self.assertEqual(ProviderConfig.from_env(tier="standard").model, "asi1")
+            self.assertEqual(ProviderConfig.from_env(tier="deep").model, "asi1-ultra")
+
+    def test_model_tier_override_must_remain_in_allowlist(self):
+        with patch.dict("os.environ", {"ASI_ONE_API_KEY": "test-key", "ASI_ONE_MODEL_DEEP": "unapproved"}, clear=True):
+            with self.assertRaises(ProviderError):
+                ProviderConfig.from_env(tier="deep")
+
+    def test_output_token_budget_is_bounded(self):
+        with patch.dict("os.environ", {"ASI_ONE_API_KEY": "test-key", "ASI_ONE_MAX_OUTPUT_TOKENS": "5000"}, clear=True):
+            with self.assertRaises(ProviderError):
+                ProviderConfig.from_env()
+
 if __name__ == "__main__":
     unittest.main()

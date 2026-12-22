@@ -8,13 +8,30 @@ import {
 } from "lucide-react";
 import { Asset, downloadReport, Finding, request, Scan } from "./api";
 
-type Section = "overview" | "infrastructure" | "exposure" | "history" | "risk" | "dependencies" | "recovery" | "reports" | "audit";
+type Section = "overview" | "assistant" | "infrastructure" | "exposure" | "history" | "risk" | "dependencies" | "recovery" | "reports" | "audit";
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type AnalysisKind = "risks" | "dependencies" | "backup";
 type AnalysisResult = { kind: AnalysisKind; data: Record<string, unknown> };
+type ASIScanAnalysis = {
+  status: string;
+  scan_id: string;
+  scan_status: string;
+  question: string;
+  historical_comparison: { baseline_scan_id: string | null; events: Array<{ id: string; timestamp: string; severity: string; event_type: string; summary: string; finding_code?: string; asset_reference?: string }>; limitations: string[] };
+  assistant_answer: string | null;
+  assistant_provider: string | null;
+  results: Array<{
+    agent: string;
+    summary: string;
+    findings: Array<{ code: string; severity: string; title: string; description: string; recommendation: string; evidence_refs: string[]; confidence: string }>;
+    metrics: Record<string, number>;
+  }>;
+  limitations: string[];
+};
 
 const navigation: { id: Section; label: string; icon: typeof Activity; group: string }[] = [
   { id: "overview", label: "Overview", icon: Activity, group: "WORKSPACE" },
+  { id: "assistant", label: "Intelligence Assistant", icon: Sparkles, group: "ANALYSIS" },
   { id: "infrastructure", label: "Infrastructure", icon: Server, group: "DISCOVERY" },
   { id: "exposure", label: "Exposure intelligence", icon: Cloud, group: "DISCOVERY" },
   { id: "history", label: "Historical exposure", icon: Layers3, group: "DISCOVERY" },
@@ -27,6 +44,7 @@ const navigation: { id: Section; label: string; icon: typeof Activity; group: st
 
 const sectionCopy: Record<Section, { title: string; description: string }> = {
   overview: { title: "Security overview", description: "A consolidated view of the selected discovery assessment." },
+  assistant: { title: "ZentraX Intelligence Assistant", description: "Evidence-led analysis across the selected cloud discovery scan." },
   infrastructure: { title: "Infrastructure discovery", description: "Review assets returned by the connected discovery API." },
   exposure: { title: "Exposure intelligence", description: "Internet exposure observations are not yet connected to this workspace." },
   history: { title: "Historical exposure", description: "Historical exposure evidence is not yet connected to this workspace." },
@@ -69,6 +87,14 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [assistantQuestion, setAssistantQuestion] = useState("Analyze this scan. Identify the most important risks, affected assets, dependency impact, backup gaps, and recommended next steps.");
+  const [assistantExternalSummary, setAssistantExternalSummary] = useState(false);
+  const [assistantModelTier, setAssistantModelTier] = useState<"fast" | "standard" | "deep">("standard");
+  const [chatQuestion, setChatQuestion] = useState("Explain the highest-priority risk, its affected assets, and the safest next validation steps.");
+  const [chatAnswer, setChatAnswer] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [assistantLoading, setAssistantLoading] = useState(false);
+  const [assistantResult, setAssistantResult] = useState<ASIScanAnalysis | null>(null);
 
   const activeScan = scans.find((scan) => scan.scan_id === scanId);
   const page = sectionCopy[section];
@@ -109,7 +135,7 @@ export default function App() {
   }, [apiKey, apiBase]);
 
   useEffect(() => {
-    if (connected && scanId) { setAnalysis(null); void loadSelectedScan(scanId); }
+    if (connected && scanId) { setAnalysis(null); setAssistantResult(null); setChatAnswer(""); void loadSelectedScan(scanId); }
   }, [connected, scanId, loadSelectedScan]);
 
   async function connectApi(event: FormEvent) {
@@ -185,6 +211,56 @@ export default function App() {
     } catch (error) {
       setNotice({ kind: "error", message: error instanceof Error ? error.message : "Analysis request failed." });
     } finally { setLoading(false); }
+  }
+
+  async function runAssistant(event: FormEvent) {
+    event.preventDefault();
+    if (!scanId) return;
+    setAssistantLoading(true);
+    try {
+      const result = await request<ASIScanAnalysis>(
+        `/api/v1/asi/scans/${encodeURIComponent(scanId)}/analysis`,
+        apiKey,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            question: assistantQuestion,
+            include_ai_summary: assistantExternalSummary,
+            model_tier: assistantModelTier
+          })
+        },
+        apiBase
+      );
+      setAssistantResult(result);
+      setNotice({ kind: "success", message: "ZX-ASI completed evidence-based analysis of the selected persisted scan." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Assistant analysis failed." });
+    } finally { setAssistantLoading(false); }
+  }
+
+  async function askAssistant(event: FormEvent) {
+    event.preventDefault();
+    if (!chatQuestion.trim()) return;
+    setChatLoading(true);
+    try {
+      const result = await request<{ answer: string; provider: string }>(
+        "/api/v1/asi/chat",
+        apiKey,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: chatQuestion,
+            scan_id: scanId || null,
+            model_tier: assistantModelTier
+          })
+        },
+        apiBase
+      );
+      setChatAnswer(result.answer);
+      setNotice({ kind: "success", message: "ZentraX Assistant answered using the configured ASI:One provider." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Assistant chat failed." });
+    } finally { setChatLoading(false); }
   }
 
   async function exportReport(format: "csv" | "pdf") {
@@ -304,6 +380,50 @@ export default function App() {
               <p className="table-footnote">Inventory source: current backend API. Confirm provider and collection coverage before relying on completeness.</p>
             </>}</section>}
 
+          {section === "assistant" && <section className="panel assistant-panel">
+            <PanelHeader title="Ask ZentraX Intelligence" subtitle="Chat with ASI:One using the selected scan and tenant knowledge when enabled." />
+            {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with your tenant API key or OIDC session before using the Assistant." /> : <>
+              <div className="assistant-scan-context"><span><Database size={15} /> {scanId ? "Selected scan " + scanId.slice(0, 12) : "No scan selected"}</span><span>Tenant-scoped · Evidence-aware · Read-only</span></div>
+              <form className="assistant-form" onSubmit={askAssistant}>
+                <label htmlFor="assistant-chat-question">Ask a question</label>
+                <textarea id="assistant-chat-question" value={chatQuestion} onChange={(event) => setChatQuestion(event.target.value)} maxLength={12000} rows={3} />
+                <button className="primary-button" type="submit" disabled={chatLoading || !chatQuestion.trim()}>{chatLoading ? "Thinking…" : "Ask ZentraX Assistant"} <Sparkles size={15} /></button>
+              </form>
+              {chatAnswer && <div className="assistant-model-answer"><b>Assistant response</b><p>{chatAnswer}</p><small>Generated by the configured external ASI:One provider. Verify consequential claims against the evidence.</small></div>}
+            </>}
+          </section>}
+          {section === "assistant" && <section className="panel assistant-panel">
+            <PanelHeader title="Discovery Intelligence" subtitle="Six bounded specialists analyze the selected persisted scan." />
+            {!connected || !scanId ? <EmptyState title="Select a completed scan" text="Connect the API and select a completed tenant scan before running the Intelligence Assistant." /> : <>
+              <div className="assistant-scan-context"><span><Database size={15} /> Scan {scanId.slice(0, 12)}</span><span>Read-only · Tenant-scoped · Evidence-backed</span></div>
+              <form className="assistant-form" onSubmit={runAssistant}>
+                <label htmlFor="assistant-question">What should the Assistant investigate?</label>
+                <textarea id="assistant-question" value={assistantQuestion} onChange={(event) => setAssistantQuestion(event.target.value)} maxLength={4000} rows={4} />
+                <label className="assistant-model-label" htmlFor="assistant-model-tier">Analysis model</label>
+                <select id="assistant-model-tier" value={assistantModelTier} onChange={(event) => setAssistantModelTier(event.target.value as "fast" | "standard" | "deep")}>
+                  <option value="fast">Fast · ASI:One Mini</option>
+                  <option value="standard">Standard · ASI:One</option>
+                  <option value="deep">Deep · ASI:One Ultra</option>
+                </select>
+                <label className="assistant-opt-in"><input type="checkbox" checked={assistantExternalSummary} onChange={(event) => setAssistantExternalSummary(event.target.checked)} /> Allow a bounded specialist summary to be sent to the external ASI:One model (requires deployment opt-in).</label>
+                <button className="primary-button" type="submit" disabled={assistantLoading || !assistantQuestion.trim()}>{assistantLoading ? "Analyzing scan…" : "Analyze selected scan"} <Sparkles size={15} /></button>
+              </form>
+              {assistantResult && <div className="assistant-results">
+                {assistantResult.assistant_answer && <div className="assistant-model-answer"><b>ASI:One synthesis</b><p>{assistantResult.assistant_answer}</p><small>External model output · Verify important claims against the evidence below.</small></div>}
+                <div className="assistant-specialists">{assistantResult.results.map((item) => <details className="assistant-specialist" key={item.agent} open>
+                  <summary><span>{item.agent}</span><small>{item.findings.length} findings</small></summary>
+                  <p>{item.summary}</p>
+                  {item.findings.length > 0 ? <div className="assistant-finding-list">{item.findings.map((finding, index) => <div className="assistant-finding" key={finding.code + index}><span className={`severity-label ${severityClass(finding.severity)}`}>{finding.severity}</span><div><b>{finding.title}</b><p>{finding.description}</p><small>{finding.recommendation}</small>{finding.evidence_refs.length > 0 && <small>Evidence: {finding.evidence_refs.join(", ")}</small>}</div></div>)}</div> : <p className="assistant-no-findings">No findings produced by this specialist from the available evidence.</p>}
+                </details>)}</div>
+                <div className="assistant-history">
+                  <div className="assistant-history-heading"><b>Historical exposure intelligence</b><small>{assistantResult.historical_comparison.baseline_scan_id ? "Baseline: " + assistantResult.historical_comparison.baseline_scan_id.slice(0, 12) : "No successful baseline scan yet"}</small></div>
+                  {assistantResult.historical_comparison.events.length > 0 ? assistantResult.historical_comparison.events.map((event) => <div className="assistant-history-event" key={event.id}><span className={`severity-label ${severityClass(event.severity)}`}>{event.severity}</span><div><b>{event.event_type.replaceAll("_", " ")}</b><p>{event.summary}</p><small>{event.timestamp} · {event.asset_reference || event.finding_code || "scan evidence"}</small></div></div>) : <p className="assistant-no-findings">No evidence-backed changes were found against the selected successful baseline, or no baseline exists.</p>}
+                  {assistantResult.historical_comparison.limitations.map((item, index) => <small className="assistant-history-limit" key={index}>{item}</small>)}
+                </div>
+                <div className="assistant-limitations"><b>Analysis limitations</b><ul>{assistantResult.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
+              </div>}
+            </>}
+          </section>}
           {section === "risk" && <AnalysisPanel kind="risks" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Risk assessment" description="Deterministic assessment based on the evidence currently available." onRun={() => void loadAnalysis("risks")} findings={findings} />}
           {section === "dependencies" && <AnalysisPanel kind="dependencies" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Dependency analysis" description="Relationships and graph checks derived from the selected scan." onRun={() => void loadAnalysis("dependencies")} />}
           {section === "recovery" && <AnalysisPanel kind="backup" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Backup & recovery evidence" description="Configuration evidence only. No restore test is initiated by this console." onRun={() => void loadAnalysis("backup")} />}

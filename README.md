@@ -11,6 +11,7 @@ Read-only, authorization-first cloud infrastructure discovery and resilience ass
 - Deterministic, evidence-backed infrastructure risk rules and backup posture analysis. Backup configuration evidence is not proof of a successful restore.
 - Tenant-scoped CSV/PDF report endpoints and an early-access dashboard for scan inventory, risk, dependency and backup analysis.
 - OIDC authorization-code + PKCE login, browser-bound state, server-side opaque sessions, pre-provisioned tenant membership roles and audited role changes.
+- Versioned, peppered HMAC-SHA256 tenant API-key digests; API keys must contain at least 32 bytes of high-entropy token material, and legacy unkeyed SHA-256 mappings are rejected. Configure `ZENTRAX_TENANT_API_KEY_PEPPER` and `ZENTRAX_TENANT_API_KEY_HASHES` through a managed secret store; see `docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md` for secure key migration.
 - Durable PostgreSQL job claiming/lease recovery, worker process, deployment Compose configuration, Prometheus/Alertmanager configuration and CI workflows.
 - PostgreSQL persistence/RLS integration tests, backup/restore checks, encrypted cross-container disaster-recovery drill, Python tests and frontend typecheck/build.
 
@@ -21,9 +22,17 @@ Read-only, authorization-first cloud infrastructure discovery and resilience ass
 - `POST /api/v1/cloud-discovery` — enqueue an AWS, Azure or GCP scan.
 - `GET /api/v1/cloud-discovery/scans` and `GET /api/v1/cloud-discovery/scans/{scan_id}` — retrieve tenant-scoped status and persisted evidence.
 - `GET /api/v1/cloud-discovery/scans/{scan_id}/analysis/{dependencies|backup|risks}` — retrieve assessments.
+- `POST /api/v1/asi/scans/{scan_id}/analysis` — run the six ZX-ASI specialists against a completed, tenant-owned persisted scan; optional ASI:One synthesis is disabled unless explicitly enabled by deployment policy.
+- `POST /api/v1/asi/chat` — tenant-authenticated ASI:One chat with optional selected-scan analysis and tenant knowledge retrieval.
+- `PUT/GET/DELETE /api/v1/asi/memory/{key}` — tenant-scoped durable assistant memory; writes require the `asi:configure` permission.
+- `POST /api/v1/asi/knowledge`, `GET /api/v1/asi/knowledge/search`, and `DELETE /api/v1/asi/knowledge/{document_id}` — tenant-scoped knowledge document management and search; writes require the `asi:configure` permission.
 - `GET /api/v1/cloud-discovery/scans/{scan_id}/report.{csv|pdf}` — export persisted scan evidence.
 
-The legacy `/api/v1/scans` demo workflow uses synthetic data. It must not be described as a live cloud scan.
+The legacy `/api/v1/scans` demo workflow uses synthetic data. It must not be described as a live cloud scan. ZX-ASI scan analysis is read-only and advisory; historical cross-scan comparison and live remediation are not included in this integration.
+
+
+
+PDF export runtime: the Docker image installs `requirements-pdf.txt` separately with `--no-deps`. The current PDF reports use text and tables only; Pillow is intentionally excluded because ReportLab needs it only for embedding raster images. Do not add image-based PDF features until a patched Pillow release is available and separately audited.
 
 ## Local development
 
