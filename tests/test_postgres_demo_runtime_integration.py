@@ -1,6 +1,8 @@
 """PostgreSQL runtime persistence and tenant isolation for the FastAPI demo API."""
-import hmac
+
 import json
+
+from backend.app.auth.tenant_context import _digest
 import os
 
 import pytest
@@ -18,8 +20,8 @@ def test_api_uses_postgres_and_enforces_tenant_rls(monkeypatch):
     tenant_b = "22222222-2222-4222-8222-222222222222"
     key_a, key_b = "integration-test-tenant-a-secret", "integration-test-tenant-b-secret"
     hashes = {
-        "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), key_a.encode(), digestmod="sha256").hexdigest(): tenant_a,
-        "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), key_b.encode(), digestmod="sha256").hexdigest(): tenant_b,
+        _digest(key_a, TEST_PEPPER.encode()): tenant_a,
+        _digest(key_b, TEST_PEPPER.encode()): tenant_b,
     }
     monkeypatch.setenv("ZENTRAX_POSTGRES_DSN", DSN)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
