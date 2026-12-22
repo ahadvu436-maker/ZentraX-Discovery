@@ -24,6 +24,12 @@ class PostgresASIStore:
             return self._connect_factory(self._dsn)
         if not self._dsn:
             raise PostgresASIStoreError("ZENTRAX_POSTGRES_DSN is required.")
+        if self._dsn != os.getenv("ZENTRAX_POSTGRES_DSN"):
+            try:
+                import psycopg
+            except ImportError as exc:
+                raise PostgresASIStoreError("Install psycopg to use an explicit database DSN.") from exc
+            return psycopg.connect(self._dsn)
         try:
             from backend.app.postgres_runtime import pooled_connection
         except ImportError as exc:
