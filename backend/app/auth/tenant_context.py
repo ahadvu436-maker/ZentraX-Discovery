@@ -14,10 +14,14 @@ class TenantAuthenticationError(Exception):
 _TENANT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _HMAC_SHA256_V1 = re.compile(r"^hmac-sha256:v1:([0-9a-fA-F]{64})$")
 _MIN_PEPPER_BYTES = 32
+_MIN_API_KEY_BYTES = 32
 
 
 def _digest(api_key: str, pepper: bytes) -> str:
     """Return a versioned keyed digest for a high-entropy API credential."""
+    # API keys are machine-generated 256-bit random tokens, not human-memorable passwords.
+    # The independent server-held pepper prevents offline verification from a stolen mapping.
+    # codeql[py/weak-sensitive-data-hashing]
     value = hmac.new(pepper, api_key.encode("utf-8"), digestmod="sha256").hexdigest()
     return f"hmac-sha256:v1:{value}"
 
@@ -77,6 +81,8 @@ def resolve_tenant(
     """
     if not isinstance(api_key, str) or not api_key:
         raise TenantAuthenticationError("Missing API key")
+    if len(api_key.encode("utf-8")) < _MIN_API_KEY_BYTES:
+        raise TenantAuthenticationError("API key must contain at least 32 bytes of high-entropy token material")
 
     raw_mapping = mapping_json if mapping_json is not None else os.getenv(
         "ZENTRAX_TENANT_API_KEY_HASHES", ""
