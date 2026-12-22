@@ -90,6 +90,9 @@ export default function App() {
   const [assistantQuestion, setAssistantQuestion] = useState("Analyze this scan. Identify the most important risks, affected assets, dependency impact, backup gaps, and recommended next steps.");
   const [assistantExternalSummary, setAssistantExternalSummary] = useState(false);
   const [assistantModelTier, setAssistantModelTier] = useState<"fast" | "standard" | "deep">("standard");
+  const [chatQuestion, setChatQuestion] = useState("Explain the highest-priority risk, its affected assets, and the safest next validation steps.");
+  const [chatAnswer, setChatAnswer] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantResult, setAssistantResult] = useState<ASIScanAnalysis | null>(null);
 
@@ -132,7 +135,7 @@ export default function App() {
   }, [apiKey, apiBase]);
 
   useEffect(() => {
-    if (connected && scanId) { setAnalysis(null); setAssistantResult(null); void loadSelectedScan(scanId); }
+    if (connected && scanId) { setAnalysis(null); setAssistantResult(null); setChatAnswer(""); void loadSelectedScan(scanId); }
   }, [connected, scanId, loadSelectedScan]);
 
   async function connectApi(event: FormEvent) {
@@ -233,6 +236,31 @@ export default function App() {
     } catch (error) {
       setNotice({ kind: "error", message: error instanceof Error ? error.message : "Assistant analysis failed." });
     } finally { setAssistantLoading(false); }
+  }
+
+  async function askAssistant(event: FormEvent) {
+    event.preventDefault();
+    if (!chatQuestion.trim()) return;
+    setChatLoading(true);
+    try {
+      const result = await request<{ answer: string; provider: string }>(
+        "/api/v1/asi/chat",
+        apiKey,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: chatQuestion,
+            scan_id: scanId || null,
+            model_tier: assistantModelTier
+          })
+        },
+        apiBase
+      );
+      setChatAnswer(result.answer);
+      setNotice({ kind: "success", message: "ZentraX Assistant answered using the configured ASI:One provider." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Assistant chat failed." });
+    } finally { setChatLoading(false); }
   }
 
   async function exportReport(format: "csv" | "pdf") {
