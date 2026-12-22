@@ -1,5 +1,5 @@
 """PostgreSQL runtime persistence and tenant isolation for the FastAPI demo API."""
-import hashlib
+import hmac
 import json
 import os
 
@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 DSN = os.getenv("ZENTRAX_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN is not configured")
+TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 
 
 def test_api_uses_postgres_and_enforces_tenant_rls(monkeypatch):
@@ -17,10 +18,11 @@ def test_api_uses_postgres_and_enforces_tenant_rls(monkeypatch):
     tenant_b = "22222222-2222-4222-8222-222222222222"
     key_a, key_b = "integration-test-tenant-a-secret", "integration-test-tenant-b-secret"
     hashes = {
-        hashlib.sha256(key_a.encode()).hexdigest(): tenant_a,
-        hashlib.sha256(key_b.encode()).hexdigest(): tenant_b,
+        "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), key_a.encode(), digestmod="sha256").hexdigest(): tenant_a,
+        "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), key_b.encode(), digestmod="sha256").hexdigest(): tenant_b,
     }
     monkeypatch.setenv("ZENTRAX_POSTGRES_DSN", DSN)
+    monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps(hashes))
     monkeypatch.setenv("ZENTRAX_TENANT_ROLES", json.dumps({tenant_a: "owner", tenant_b: "owner"}))
 
