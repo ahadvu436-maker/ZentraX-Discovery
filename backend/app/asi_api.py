@@ -7,7 +7,7 @@ import os
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
-from typing import Literal
+from typing import Any, Literal
 
 from backend.app.auth.tenant_context import TenantAuthenticationError, resolve_tenant
 from backend.app.security.rbac import Permission, AuthorizationError, authorize
@@ -47,6 +47,16 @@ class ChatRequest(BaseModel):
         return value
 
 
+class MemoryWriteRequest(BaseModel):
+    value: Any
+    ttl_seconds: int | None = Field(default=None, ge=60, le=31536000)
+
+
+class KnowledgeDocumentRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=500)
+    content: str = Field(min_length=1, max_length=50000)
+
+
 class ScanAssistantRequest(BaseModel):
     question: str = Field(
         default="Analyze this scan and explain the most important evidence-backed risks and next steps.",
@@ -72,34 +82,46 @@ def tenant_from_key(
     if x_api_key:
         try:
             request.state.asi_role = None
+            request.state.asi_user_id = None
             return resolve_tenant(x_api_key)
         except TenantAuthenticationError:
             raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
     try:
         from backend.app.auth.oidc_sessions import resolve_session
         identity = resolve_session(request)
+    except HTTPException:
+        raise
     except Exception:
         identity = None
     if not identity:
         raise HTTPException(status_code=401, detail="A valid tenant API key or OIDC session is required.")
     request.state.asi_role = identity.get("role")
+    request.state.asi_user_id = identity.get("user_id")
     return str(identity.get("tenant_id") or "")
 
 
-def _authorize_scan_read(request: Request, tenant_id: str) -> None:
+def _tenant_role(request: Request, tenant_id: str) -> str:
     role = getattr(request.state, "asi_role", None)
-    if role is None:
-        try:
-            role_map = json.loads(os.getenv("ZENTRAX_TENANT_ROLES", "{}"))
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=503, detail="Role configuration is invalid.")
-        if not isinstance(role_map, dict):
-            raise HTTPException(status_code=503, detail="Role configuration is invalid.")
-        role = role_map.get(tenant_id, "viewer")
+    if role is not None:
+        return str(role)
     try:
-        authorize(role, Permission.SCAN_READ)
+        role_map = json.loads(os.getenv("ZENTRAX_TENANT_ROLES", "{}"))
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=503, detail="Role configuration is invalid.")
+    if not isinstance(role_map, dict):
+        raise HTTPException(status_code=503, detail="Role configuration is invalid.")
+    return str(role_map.get(tenant_id, "viewer"))
+
+
+def _authorize_permission(request: Request, tenant_id: str, permission: Permission) -> None:
+    try:
+        authorize(_tenant_role(request, tenant_id), permission)
     except AuthorizationError:
         raise HTTPException(status_code=403, detail="Insufficient role permissions.")
+
+
+def _authorize_scan_read(request: Request, tenant_id: str) -> None:
+    _authorize_permission(request, tenant_id, Permission.SCAN_READ)
 
 
 def _enforce_rate_limit(tenant_id: str, action: str, *, limit: int) -> None:
