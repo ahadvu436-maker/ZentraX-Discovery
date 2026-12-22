@@ -5,6 +5,11 @@ def sample_scan():
     return {
         "scan_id": "scan-123",
         "status": "succeeded",
+        "authorization_reference": "grant-1",
+        "scope": {"account_id": "123456789012", "regions": ["ap-southeast-2"]},
+        "created_at": "2026-12-22T00:00:00+00:00",
+        "completed_at": "2026-12-22T00:05:00+00:00",
+        "backup_analysis": {"findings": [{"asset_id": "asset-b", "severity": "high", "code": "BACKUP_SCHEDULE_NOT_EVIDENCED", "message": "No schedule evidence."}]},
         "assets": [
             {
                 "id": "asset-a",
@@ -68,7 +73,9 @@ def test_build_scan_tasks_maps_all_six_discovery_specialists():
     assert len(tasks["infrastructure"]["assets"]) == 2
     assert tasks["dependency"]["edges"][0]["source_asset_id"] == "asset-a"
     assert tasks["risk"]["findings"][0]["code"] == "PUBLIC_ADMIN_PORT_EXPOSED"
-    assert tasks["exposure"]["observations"][0]["in_authorized_scope"] is True
+    assert len(tasks["exposure"]["observations"]) == 2
+    assert all(item["in_authorized_scope"] is True for item in tasks["exposure"]["observations"])
+    assert tasks["recovery"]["findings"][0]["code"] == "BACKUP_SCHEDULE_NOT_EVIDENCED"
     assert tasks["historical"]["events"] == []
 
 
@@ -90,6 +97,7 @@ def test_analyze_persisted_scan_runs_all_specialists_without_mutation():
         for finding in item["findings"]
     )
     assert any("No network scan" in item for item in result["limitations"])
+    assert result["historical_comparison"]["baseline_scan_id"] is None
 
 
 def test_scan_task_builder_rejects_incomplete_persisted_records():
