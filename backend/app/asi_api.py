@@ -341,6 +341,11 @@ def analyze_persisted_discovery_scan(
         compact_evidence = {
             "scan_id": analysis["scan_id"],
             "scan_status": analysis["scan_status"],
+            "historical_comparison": {
+                "baseline_scan_id": analysis["historical_comparison"]["baseline_scan_id"],
+                "events": analysis["historical_comparison"]["events"][:50],
+                "limitations": analysis["historical_comparison"]["limitations"],
+            },
             "specialists": [
                 {
                     "agent": item["agent"],
