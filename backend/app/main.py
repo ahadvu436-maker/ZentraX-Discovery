@@ -243,10 +243,10 @@ def init_db() -> None:
         );
         """)
 
-async def tenant(request: Request, x_api_key: str | None = Header(default=None)) -> str:
-    if x_api_key:
+async def tenant(request: Request, credential_token: str | None = Header(default=None, alias="X-API-Key")) -> str:
+    if credential_token:
         try:
-            tenant_id = resolve_tenant(x_api_key)
+            tenant_id = resolve_tenant(credential_token)
         except TenantAuthenticationError:
             raise HTTPException(status_code=401, detail="A valid tenant API key is required.")
     else:
