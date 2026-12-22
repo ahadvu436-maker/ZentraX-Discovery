@@ -37,9 +37,9 @@ import hmac
 import json
 import secrets
 
-pepper = secrets.token_bytes(32)
+pepper = secrets.token_hex(32)  # store this exact text as the environment secret
 api_key = secrets.token_urlsafe(32)  # deliver securely to its tenant once
-digest = hmac.new(pepper, api_key.encode("utf-8"), hashlib.sha256).hexdigest()
+digest = hmac.new(pepper.encode("utf-8"), api_key.encode("utf-8"), hashlib.sha256).hexdigest()
 mapping = {f"hmac-sha256:v1:{digest}": "TENANT_UUID"}
 print("PEPPER_HEX=" + pepper.hex())
 print("API_KEY=" + api_key)
@@ -47,14 +47,9 @@ print("MAPPING_JSON=" + json.dumps(mapping))
 ```
 
 Store the pepper and mapping as separate managed secrets and deliver the API
-key to the tenant through a one-time secure channel. When using the example's
-hex-encoded pepper, configure the decoded 32-byte value or use the exact same
-hex text as the UTF-8 pepper input consistently when generating the mapping.
-Prefer a secret-manager integration that supplies the pepper as bytes; this
-application currently reads the environment value as UTF-8 text, so if using
-the example output directly, generate the digest using
-`pepper.hex().encode("utf-8")` and keep that exact string as the environment
-value. This produces a 64-byte UTF-8 pepper input.
+key to the tenant through a one-time secure channel. The application reads the
+pepper as UTF-8 text, so the example deliberately uses the exact same text
+value as the HMAC key input.
 
 Legacy unkeyed SHA-256 mappings are intentionally rejected. Before deploying
 this version, generate a new API key for each tenant, build a new HMAC mapping,
