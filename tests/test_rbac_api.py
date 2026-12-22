@@ -6,7 +6,7 @@ from backend.app.auth.tenant_context import _digest
 TEST_PEPPER = "test-suite-pepper-material-at-least-32-bytes"
 
 def test_viewer_cannot_create_scan_but_can_read(monkeypatch, tmp_path):
-    api_key = "viewer-test-api-key"
+    api_key = "viewer-test-api-key-0123456789abcdef"
     digest = _digest(api_key, TEST_PEPPER.encode())
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps({digest: "viewer-tenant"}))
@@ -21,7 +21,7 @@ def test_viewer_cannot_create_scan_but_can_read(monkeypatch, tmp_path):
         assert response.status_code == 403
 
 def test_analyst_can_create_scan_but_cannot_read_audit(monkeypatch, tmp_path):
-    api_key = "analyst-test-api-key"
+    api_key = "analyst-test-api-key-0123456789abcdef"
     digest = "hmac-sha256:v1:" + hmac.new(TEST_PEPPER.encode(), api_key.encode(), digestmod="sha256").hexdigest()
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_PEPPER", TEST_PEPPER)
     monkeypatch.setenv("ZENTRAX_TENANT_API_KEY_HASHES", json.dumps({digest: "analyst-tenant"}))
