@@ -29,7 +29,8 @@ type ASIScanAnalysis = {
 };
 
 const navigation: { id: Section; label: string; icon: typeof Activity; group: string }[] = [
-  { id: "overview", label: "Overview", icon: Activity, group: "WORKSPACE" },\n  { id: "assistant", label: "Intelligence Assistant", icon: Sparkles, group: "ANALYSIS" },
+  { id: "overview", label: "Overview", icon: Activity, group: "WORKSPACE" },
+  { id: "assistant", label: "Intelligence Assistant", icon: Sparkles, group: "ANALYSIS" },
   { id: "infrastructure", label: "Infrastructure", icon: Server, group: "DISCOVERY" },
   { id: "exposure", label: "Exposure intelligence", icon: Cloud, group: "DISCOVERY" },
   { id: "history", label: "Historical exposure", icon: Layers3, group: "DISCOVERY" },
@@ -41,7 +42,8 @@ const navigation: { id: Section; label: string; icon: typeof Activity; group: st
 ];
 
 const sectionCopy: Record<Section, { title: string; description: string }> = {
-  overview: { title: "Security overview", description: "A consolidated view of the selected discovery assessment." },\n  assistant: { title: "ZentraX Intelligence Assistant", description: "Evidence-led analysis across the selected cloud discovery scan." },
+  overview: { title: "Security overview", description: "A consolidated view of the selected discovery assessment." },
+  assistant: { title: "ZentraX Intelligence Assistant", description: "Evidence-led analysis across the selected cloud discovery scan." },
   infrastructure: { title: "Infrastructure discovery", description: "Review assets returned by the connected discovery API." },
   exposure: { title: "Exposure intelligence", description: "Internet exposure observations are not yet connected to this workspace." },
   history: { title: "Historical exposure", description: "Historical exposure evidence is not yet connected to this workspace." },
