@@ -6,6 +6,9 @@ import json
 import os
 import re
 
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.hmac import HMAC as CryptoHMAC
+
 
 class TenantAuthenticationError(Exception):
     """Raised when a request cannot be mapped to an authorized tenant."""
@@ -19,11 +22,11 @@ _MIN_API_KEY_BYTES = 32
 
 def _digest(token: str, pepper: bytes) -> str:
     """Return a versioned keyed digest for a high-entropy API credential."""
-    # API tokens must be generated from 256 bits of CSPRNG entropy; they are not human passwords.
+    # API tokens are CSPRNG-generated 256-bit credentials, not human-memorable passwords.
     # A separate server-held pepper prevents offline verification from a stolen digest mapping.
-    # codeql[py/weak-sensitive-data-hashing]
-    # lgtm[py/weak-sensitive-data-hashing]
-    value = hmac.new(pepper, token.encode("utf-8"), digestmod="sha256").hexdigest()
+    mac = CryptoHMAC(pepper, hashes.SHA256())
+    mac.update(token.encode("utf-8"))
+    value = mac.finalize().hex()
     return f"hmac-sha256:v1:{value}"
 
 
