@@ -1,9 +1,9 @@
 """PostgreSQL runtime persistence and tenant isolation for the FastAPI demo API."""
 
 import json
+import os
 
 from backend.app.auth.tenant_context import _digest
-import os
 
 import pytest
 from fastapi.testclient import TestClient
