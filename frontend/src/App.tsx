@@ -7,6 +7,7 @@ import {
   Shield, ShieldCheck, SlidersHorizontal, Sparkles, X
 } from "lucide-react";
 import { Asset, downloadReport, Finding, request, Scan } from "./api";
+import CloudGrantPanel from "./CloudGrantPanel";
 
 type Section = "overview" | "infrastructure" | "exposure" | "history" | "risk" | "dependencies" | "recovery" | "reports" | "audit";
 type Notice = { kind: "success" | "error" | "info"; message: string };
@@ -147,8 +148,7 @@ export default function App() {
     finally { setLoading(false); }
   }
 
-  async function createCloudScan(event: React.FormEvent) {
-    event.preventDefault();
+  async function createCloudScan(event: React.FormEvent) {    event.preventDefault();
     setCreating(true);
     try {
       const values = scope.split(",").map((item) => item.trim()).filter(Boolean);
@@ -297,8 +297,7 @@ export default function App() {
           </>}
 
           {section === "infrastructure" && <section className="panel"><PanelHeader title="Discovered assets" subtitle={activeScan ? `Assessment ${activeScan.scan_id.slice(0, 8)} · ${assets.length} assets` : "Select or create an assessment"} action={<div className="table-actions"><div className="search-box"><Search size={15} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search assets" /></div></div>} />
-            {!connected ? <EmptyState title="API connection required" text="Connect a tenant API key to retrieve infrastructure records." /> : <>
-              <div className="table-wrap"><table><thead><tr><th>ASSET</th><th>TYPE</th><th>PROVIDER</th><th>REGION</th><th>CRITICALITY</th></tr></thead><tbody>
+            {!connected ? <EmptyState title="API connection required" text="Connect a tenant API key to retrieve infrastructure records." /> : <>              <div className="table-wrap"><table><thead><tr><th>ASSET</th><th>TYPE</th><th>PROVIDER</th><th>REGION</th><th>CRITICALITY</th></tr></thead><tbody>
                 {filteredAssets.map((asset) => <tr key={asset.id}><td><div className="asset-name"><span className="asset-icon"><Server size={15} /></span><span><b>{asset.name}</b><small>{asset.id.slice(0, 15)}</small></span></div></td><td>{asset.type}</td><td><span className="provider-label">{asset.provider}</span></td><td>{asset.region ?? "—"}</td><td><span className={`severity-label ${severityClass(asset.criticality)}`}>{asset.criticality}</span></td></tr>)}
               </tbody></table>{filteredAssets.length === 0 && <EmptyState title="No matching assets" text="Try a different search or select another assessment." />}</div>
               <p className="table-footnote">Inventory source: current backend API. Confirm provider and collection coverage before relying on completeness.</p>
@@ -313,6 +312,7 @@ export default function App() {
           {section === "audit" && <AuditPanel connected={connected} apiKey={apiKey} apiBase={apiBase} />}
           {(section === "exposure" || section === "history") && <section className="panel roadmap-panel"><div className="roadmap-icon"><Sparkles size={22} /></div><span className="coming-tag">NOT CONNECTED</span><h2>{page.title} is not available yet</h2><p>The current backend does not expose a live data source for this module. This screen intentionally does not invent exposure records or historical events.</p><div className="roadmap-note"><ShieldCheck size={16} /> This module will be enabled only after an authorized evidence source and its API are implemented and tested.</div></section>}
 
+          {connected && <CloudGrantPanel apiKey={apiKey} apiBase={apiBase} selectedGrantId={grantId} onSelect={setGrantId} />}
           {connected && <section className="create-panel"><div><div className="eyebrow">AUTHORIZED CLOUD WORKFLOW</div><h3>Start infrastructure discovery</h3><p>Requires an active customer-approved grant and a server-side credential binding. The scan is read-only.</p></div><form onSubmit={createCloudScan}><label>Authorization grant ID<input value={grantId} onChange={(e) => setGrantId(e.target.value)} placeholder="Provisioned grant identifier" required minLength={1} maxLength={200} /></label><label>Cloud provider<select value={cloudProvider} onChange={(e) => setCloudProvider(e.target.value as "aws" | "azure" | "gcp")}><option value="aws">AWS</option><option value="azure">Azure</option><option value="gcp">Google Cloud</option></select></label>{cloudProvider === "aws" && <label>12-digit AWS account ID<input value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="123456789012" inputMode="numeric" pattern="[0-9]{12}" required /></label>}<label>{cloudProvider === "aws" ? "Approved AWS regions (comma-separated)" : cloudProvider === "azure" ? "Approved Azure subscription IDs (comma-separated)" : "Approved GCP project IDs (comma-separated)"}<input value={scope} onChange={(e) => setScope(e.target.value)} placeholder={cloudProvider === "aws" ? "us-east-1,us-west-2" : cloudProvider === "azure" ? "subscription-id" : "project-id"} required /></label><button className="primary-button" disabled={creating || !grantId.trim()}>{creating ? "Queueing…" : "Queue authorized scan"} <ArrowRight size={15} /></button></form></section>}
           <footer className="page-footer"><span>© ZentraX Discovery</span><span><Shield size={13} /> Evidence-led · Read-only · Early development</span></footer>
         </div>
@@ -447,8 +447,7 @@ function DependencyGraph({ data }: { data: Record<string, unknown> }) {
     </div>}
     {unresolved.length > 0 && <details className="analysis-details">
       <summary>Unresolved references ({unresolved.length})</summary>
-      <ul>{unresolved.slice(0, 20).map((item, index) => {
-        const row = recordValue(item);
+      <ul>{unresolved.slice(0, 20).map((item, index) => {        const row = recordValue(item);
         return <li key={index}>{String(row.source ?? "unknown")} → {String(row.target ?? "unknown")} · {String(row.relation ?? "unknown")}</li>;
       })}</ul>
     </details>}
