@@ -83,7 +83,9 @@ def resolve_tenant(
     if not isinstance(token, str) or not token:
         raise TenantAuthenticationError("Missing API key")
     if len(token.encode("utf-8")) < _MIN_API_KEY_BYTES:
-        raise TenantAuthenticationError("API key must contain at least 32 bytes; use a cryptographically secure random generator")
+        raise TenantAuthenticationError(
+            "API key must contain at least 32 bytes; use a cryptographically secure random generator"
+        )
 
     raw_mapping = mapping_json if mapping_json is not None else os.getenv(
         "ZENTRAX_TENANT_API_KEY_HASHES", ""
