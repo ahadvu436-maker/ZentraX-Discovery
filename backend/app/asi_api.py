@@ -58,6 +58,12 @@ class KnowledgeDocumentRequest(BaseModel):
     content: str = Field(min_length=1, max_length=50000)
 
 
+class TelemetryIngestRequest(BaseModel):
+    provider: Literal["aws", "azure", "gcp"]
+    authorization_reference: str = Field(min_length=1, max_length=500)
+    events: list[dict[str, Any]] = Field(min_length=1, max_length=5000)
+
+
 class ScanAssistantRequest(BaseModel):
     question: str = Field(
         default="Analyze this scan and explain the most important evidence-backed risks and next steps.",
@@ -221,6 +227,33 @@ def delete_knowledge_document(document_id: str, request: Request, tenant_id: str
     except Exception:
         raise HTTPException(status_code=503, detail="Assistant knowledge storage is unavailable.")
     return {"deleted": deleted}
+
+
+@router.post("/telemetry/events", status_code=202)
+def ingest_security_telemetry(
+    payload: TelemetryIngestRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Ingest normalized cloud events under a live tenant-owned telemetry grant."""
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "telemetry-ingest", limit=20)
+    try:
+        from backend.app.postgres_telemetry_store import PostgresTelemetryStore
+        result = PostgresTelemetryStore().ingest(
+            tenant_id=tenant_id,
+            provider=payload.provider,
+            authorization_reference=payload.authorization_reference,
+            events=payload.events,
+            actor_user_id=getattr(request.state, "asi_user_id", None),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Tenant-authorized telemetry storage is unavailable.")
+    return {"status": "accepted", **result}
 
 
 @router.post("/chat")
