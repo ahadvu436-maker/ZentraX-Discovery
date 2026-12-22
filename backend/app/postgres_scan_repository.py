@@ -407,15 +407,15 @@ class PostgresCloudScanRepository:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
                 cursor.execute(
                     """SELECT previous.id
-                       FROM scans current
+                       FROM scans current_scan
                        JOIN scans previous
-                         ON previous.tenant_id=current.tenant_id
-                        AND previous.authorization_reference=current.authorization_reference
-                        AND previous.scope=current.scope
-                        AND previous.created_at < current.created_at
+                         ON previous.tenant_id=current_scan.tenant_id
+                        AND previous.authorization_reference=current_scan.authorization_reference
+                        AND previous.scope=current_scan.scope
+                        AND previous.created_at < current_scan.created_at
                         AND previous.status = 'succeeded'
-                       WHERE current.tenant_id=%s AND current.id=%s
-                         AND current.status IN ('succeeded', 'partial')
+                       WHERE current_scan.tenant_id=%s AND current_scan.id=%s
+                         AND current_scan.status IN ('succeeded', 'partial')
                        ORDER BY previous.created_at DESC
                        LIMIT 1""",
                     (tenant_id, scan_id),
