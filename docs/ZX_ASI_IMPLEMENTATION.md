@@ -54,13 +54,13 @@ pytest -q
 
 1. Complete end-to-end testing of the new persisted scan assistant endpoint against the target PostgreSQL staging runtime, including tenant isolation and completed/partial/queued scan cases.
 2. Replace remaining SQLite/demo storage and in-memory ledgers with PostgreSQL repositories, enforced tenant row-level security, migrations, backup, and restore tests.
-2. Extend the current tenant/API-key RBAC with durable, centrally managed roles and a durable approval workflow with verified approver identity.
-3. Add live provider contract tests, ingress request/response size limits, retries with bounded backoff, quotas, privacy controls, and data-retention/deletion policy.
-4. Independently test tenant isolation, prompt injection, data exfiltration, secrets handling, and abuse controls.
-5. Implement real cloud inventory connectors only after explicit authorization, least-privilege read-only credentials, scope validation, and audit evidence.
-6. Validate every finding against authoritative evidence; calibrate risk scoring using a labeled dataset and independent evaluation.
-7. Measure recovery RTO/RPO through controlled restore exercises. A 60-minute recovery target is not a demonstrated capability.
-8. Run CI and security scans; obtain independent review before production release.
+3. Extend the current tenant/API-key RBAC with durable, centrally managed roles and a durable approval workflow with verified approver identity.
+4. Add live provider contract tests, ingress request/response size limits, retries with bounded backoff, quotas, privacy controls, and data-retention/deletion policy.
+5. Independently test tenant isolation, prompt injection, data exfiltration, secrets handling, and abuse controls.
+6. Implement real cloud inventory connectors only after explicit authorization, least-privilege read-only credentials, scope validation, and audit evidence.
+7. Validate every finding against authoritative evidence; calibrate risk scoring using a labeled dataset and independent evaluation.
+8. Measure recovery RTO/RPO through controlled restore exercises. A 60-minute recovery target is not a demonstrated capability.
+9. Run CI and security scans; obtain independent review before production release.
 
 ## Honest capability boundary
 
