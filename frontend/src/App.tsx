@@ -128,7 +128,7 @@ export default function App() {
   }, [apiKey, apiBase]);
 
   useEffect(() => {
-    if (connected && scanId) { setAnalysis(null); void loadSelectedScan(scanId); }
+    if (connected && scanId) { setAnalysis(null); setAssistantResult(null); void loadSelectedScan(scanId); }
   }, [connected, scanId, loadSelectedScan]);
 
   async function connectApi(event: FormEvent) {
