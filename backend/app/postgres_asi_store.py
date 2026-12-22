@@ -44,6 +44,20 @@ class PostgresASIStore:
             raise ValueError("tenant_id must be a UUID") from exc
 
     @staticmethod
+    def _purge_expired(cursor: Any, tenant_id: str) -> None:
+        cursor.execute(
+            "DELETE FROM asi_memory_records WHERE tenant_id=%s AND expires_at IS NOT NULL AND expires_at <= now()",
+            (tenant_id,),
+        )
+        expired_count = int(getattr(cursor, "rowcount", 0) or 0)
+        if expired_count:
+            append_audit_event(
+                cursor, tenant_id=tenant_id, action="asi.memory_expired_purge",
+                resource_type="asi_memory", resource_id=None,
+                authorization_reference=None, event_data={"expired_records": expired_count},
+            )
+
+    @staticmethod
     def _json(value: Any) -> str:
         try:
             encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -66,6 +80,7 @@ class PostgresASIStore:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                self._purge_expired(cursor, tenant_id)
                 cursor.execute(
                     """INSERT INTO asi_memory_records
                        (tenant_id, memory_key, memory_value, expires_at, updated_at)
@@ -98,6 +113,7 @@ class PostgresASIStore:
         with self._connect() as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                self._purge_expired(cursor, tenant_id)
                 cursor.execute(
                     """SELECT memory_value, expires_at, updated_at
                        FROM asi_memory_records
