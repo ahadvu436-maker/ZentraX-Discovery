@@ -1,3 +1,0 @@
-# Optional text/table-only PDF export runtime. Pillow is intentionally not installed: this application does not embed raster images in PDFs.
-reportlab==4.5.1
-charset-normalizer==3.5.3
