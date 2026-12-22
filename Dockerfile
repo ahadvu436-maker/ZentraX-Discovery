@@ -1,9 +1,8 @@
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
-COPY requirements.txt requirements-aws.txt requirements-cloud.txt requirements-pdf.txt ./
+COPY requirements.txt requirements-aws.txt requirements-cloud.txt ./
 RUN pip install --no-cache-dir -r requirements-cloud.txt \
-    && pip install --no-cache-dir --no-deps -r requirements-pdf.txt \
     && groupadd --system --gid 10001 zentrax \
     && useradd --system --uid 10001 --gid zentrax --home-dir /app --shell /usr/sbin/nologin zentrax
 COPY --chown=zentrax:zentrax . .
