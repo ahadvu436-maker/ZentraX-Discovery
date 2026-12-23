@@ -67,6 +67,15 @@ def test_response_approval_requires_independent_tenant_bound_decision_and_audit(
     )
     approval_id = created["approval_id"]
     assert created["status"] == "pending"
+    repeated = repository.create_request(
+        tenant_id=TENANT_A,
+        incident_id="ci-approval-incident",
+        preview=_preview(),
+        requested_by=REQUESTER,
+        expires_in_seconds=3600,
+    )
+    assert repeated["approval_id"] == approval_id
+    assert repeated["created"] is False
 
     with pytest.raises(LookupError):
         repository.decide(
@@ -105,3 +114,34 @@ def test_response_approval_table_forces_row_level_security():
                FROM pg_class WHERE relname='asi_response_approvals'"""
         ).fetchone()
     assert row == (True, True)
+
+
+def test_expired_response_approval_cannot_be_approved():
+    _seed_users()
+    repository = PostgresResponseApprovalRepository()
+    preview = _preview()
+    preview["incident_id"] = "ci-expired-approval-incident"
+    preview["action_digest"] = "b" * 64
+    created = repository.create_request(
+        tenant_id=TENANT_A,
+        incident_id="ci-expired-approval-incident",
+        preview=preview,
+        requested_by=REQUESTER,
+        expires_in_seconds=60,
+    )
+    with psycopg.connect(os.environ["POSTGRES_ADMIN_DSN"]) as connection:
+        connection.execute(
+            """UPDATE asi_response_approvals
+               SET expires_at=now() - interval '1 second'
+               WHERE id=%s AND tenant_id=%s""",
+            (created["approval_id"], TENANT_A),
+        )
+    result = repository.decide(
+        tenant_id=TENANT_A,
+        approval_id=created["approval_id"],
+        decision="approved",
+        actor_user_id=APPROVER,
+    )
+    assert result["status"] == "expired"
+    assert result["execution_enabled"] is False
+    assert result["production_mutations_enabled"] is False
