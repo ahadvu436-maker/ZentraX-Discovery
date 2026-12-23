@@ -297,6 +297,27 @@ def ingest_security_telemetry(
     return {"status": "accepted", **result}
 
 
+@router.get("/response/approvals")
+def list_response_approvals(
+    request: Request,
+    status: Literal["pending", "approved", "rejected", "expired"] | None = "pending",
+    limit: int = Query(default=100, ge=1, le=500),
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "response-approval-list", limit=30)
+    try:
+        from backend.app.postgres_response_approval_repository import PostgresResponseApprovalRepository
+        approvals = PostgresResponseApprovalRepository().list_requests(
+            tenant_id=tenant_id, status=status, limit=limit
+        )
+        return {"approvals": approvals, "count": len(approvals)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Response approval storage is unavailable.")
+
+
 @router.post("/response/approvals", status_code=201)
 def create_response_approval(
     payload: ResponseApprovalCreateRequest,
