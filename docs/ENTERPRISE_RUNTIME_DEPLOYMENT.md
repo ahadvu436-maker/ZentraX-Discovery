@@ -41,7 +41,7 @@ pepper = secrets.token_hex(32)  # store this exact text as the environment secre
 api_key = secrets.token_urlsafe(32)  # deliver securely to its tenant once
 digest = hmac.new(pepper.encode("utf-8"), api_key.encode("utf-8"), hashlib.sha256).hexdigest()
 mapping = {f"hmac-sha256:v1:{digest}": "TENANT_UUID"}
-print("PEPPER_HEX=" + pepper.hex())
+print("PEPPER=" + pepper)
 print("API_KEY=" + api_key)
 print("MAPPING_JSON=" + json.dumps(mapping))
 ```
