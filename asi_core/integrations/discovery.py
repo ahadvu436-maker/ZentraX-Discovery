@@ -184,6 +184,7 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
         )
     return {
         "status": "analysis_only",
+        "analysis_completeness": "partial" if outcome.errors else "complete",
         "attack_path_analysis": attack_paths,
         "scan_id": scan["scan_id"],
         "scan_status": scan.get("status"),
