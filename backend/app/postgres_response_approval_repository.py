@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime
 from typing import Any, Callable
 from uuid import UUID
 
@@ -140,7 +139,8 @@ class PostgresResponseApprovalRepository:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
                 cursor.execute(
-                    """SELECT incident_id, action_digest, requested_by, status, expires_at
+                    """SELECT incident_id, action_digest, requested_by, status, expires_at,
+                              (expires_at <= now()) AS is_expired
                        FROM asi_response_approvals
                        WHERE tenant_id=%s AND id=%s FOR UPDATE""",
                     (tenant_id, approval_uuid),
@@ -197,7 +197,7 @@ class PostgresResponseApprovalRepository:
                         "requested_by": requested_by,
                         "decided_by": actor_user_id,
                     },
-                    actor_user_id=None,
+                    actor_user_id=actor_user_id,
                 )
         return {
             "approval_id": approval_uuid,
