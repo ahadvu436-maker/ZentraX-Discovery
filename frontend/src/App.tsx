@@ -13,6 +13,17 @@ type Section = "overview" | "assistant" | "infrastructure" | "exposure" | "histo
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type AnalysisKind = "risks" | "dependencies" | "backup";
 type AnalysisResult = { kind: AnalysisKind; data: Record<string, unknown> };
+type IncidentCase = {
+  case_id: string;
+  scope_id: string;
+  severity: string;
+  status: "open" | "investigating" | "resolved" | "false_positive";
+  signal_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  report: { evidence_refs?: string[]; signal_ids?: string[] };
+};
+
 type ASIScanAnalysis = {
   status: string;
   analysis_completeness: "complete" | "partial";
@@ -112,6 +123,8 @@ export default function App() {
   const [chatLoading, setChatLoading] = useState(false);
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantResult, setAssistantResult] = useState<ASIScanAnalysis | null>(null);
+  const [incidentCases, setIncidentCases] = useState<IncidentCase[]>([]);
+  const [incidentLoading, setIncidentLoading] = useState(false);
 
   const activeScan = scans.find((scan) => scan.scan_id === scanId);
   const page = sectionCopy[section];
@@ -278,6 +291,39 @@ export default function App() {
     } catch (error) {
       setNotice({ kind: "error", message: error instanceof Error ? error.message : "Assistant chat failed." });
     } finally { setChatLoading(false); }
+  }
+
+  async function loadIncidentCases() {
+    if (!connected) return;
+    setIncidentLoading(true);
+    try {
+      const result = await request<{ cases: IncidentCase[] }>(
+        "/api/v1/asi/incidents/cases?limit=100", apiKey, {}, apiBase
+      );
+      setIncidentCases(result.cases ?? []);
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Incident case retrieval failed." });
+    } finally { setIncidentLoading(false); }
+  }
+
+  async function correlateRecentIncidents() {
+    if (!connected) return;
+    setIncidentLoading(true);
+    try {
+      await request<{ persisted_cases: IncidentCase[] }>(
+        "/api/v1/asi/incidents/correlate?lookback_hours=24&limit=100",
+        apiKey,
+        { method: "POST" },
+        apiBase
+      );
+      const result = await request<{ cases: IncidentCase[] }>(
+        "/api/v1/asi/incidents/cases?limit=100", apiKey, {}, apiBase
+      );
+      setIncidentCases(result.cases ?? []);
+      setNotice({ kind: "success", message: "Recent authorized telemetry was correlated and incident cases were refreshed." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Incident correlation failed." });
+    } finally { setIncidentLoading(false); }
   }
 
   async function exportReport(format: "csv" | "pdf") {
@@ -470,6 +516,29 @@ export default function App() {
                 <div className="assistant-limitations"><b>Analysis limitations</b><ul>{assistantResult.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
               </div>}
             </>}
+          </section>}
+          {section === "assistant" && <section className="panel assistant-panel">
+            <PanelHeader
+              title="Incident intelligence"
+              subtitle="Correlate persisted, tenant-authorized telemetry into investigation hypotheses. No response action is executed."
+              action={<div className="heading-actions">
+                <button className="secondary-button" onClick={() => void loadIncidentCases()} disabled={!connected || incidentLoading}>Refresh cases</button>
+                <button className="primary-button" onClick={() => void correlateRecentIncidents()} disabled={!connected || incidentLoading}>{incidentLoading ? "Correlating…" : "Correlate last 24 hours"}</button>
+              </div>}
+            />
+            {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with your tenant session to view incident cases." /> :
+              incidentCases.length ? <div className="assistant-history">
+                {incidentCases.map((item) => <div className="assistant-history-event" key={item.case_id}>
+                  <span className={`severity-label ${severityClass(item.severity)}`}>{item.severity}</span>
+                  <div>
+                    <b>{item.status.replaceAll("_", " ")} · {item.scope_id}</b>
+                    <p>{item.signal_count} correlated signal(s)</p>
+                    <small>{formatDate(item.first_seen_at)} – {formatDate(item.last_seen_at)}</small>
+                    {item.report.evidence_refs?.length ? <small>Evidence: {item.report.evidence_refs.join(", ")}</small> : null}
+                  </div>
+                </div>)}
+              </div> : <EmptyState title="No incident cases loaded" text="Refresh cases or correlate recent telemetry to review evidence-backed investigation hypotheses." />}
+            <p className="table-footnote">Correlations are hypotheses, not proof of compromise or causality. Production containment and recovery remain approval-gated and disabled in this release.</p>
           </section>}
           {section === "risk" && <AnalysisPanel kind="risks" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Risk assessment" description="Deterministic assessment based on the evidence currently available." onRun={() => void loadAnalysis("risks")} findings={findings} />}
           {section === "dependencies" && <AnalysisPanel kind="dependencies" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Dependency analysis" description="Relationships and graph checks derived from the selected scan." onRun={() => void loadAnalysis("dependencies")} />}
