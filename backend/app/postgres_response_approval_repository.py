@@ -61,7 +61,8 @@ class PostgresResponseApprovalRepository:
             or preview.get("requested_by") != requested_by
             or not isinstance(preview.get("evidence_refs"), list)
             or not preview.get("evidence_refs")
-            or any(not isinstance(ref, str) or not ref.strip() for ref in preview.get("evidence_refs", []))
+            or len(preview.get("evidence_refs", [])) > 100
+            or any(not isinstance(ref, str) or not ref.strip() or len(ref) > 200 for ref in preview.get("evidence_refs", []))
         ):
             raise ValueError("a matching non-executable response preview with evidence references is required")
         digest = preview.get("action_digest")
