@@ -160,3 +160,104 @@ class PostgresIncidentRepository:
                         "updated_at": updated_at.isoformat(),
                     })
         return persisted
+
+
+    def list_cases(
+        self, *, tenant_id: str, limit: int = 100, status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List recent incident cases visible to this tenant only."""
+        tenant_id = self._tenant(tenant_id)
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        if status is not None and status not in {"open", "investigating", "resolved", "false_positive"}:
+            raise ValueError("status is invalid")
+        query = """SELECT id, fingerprint, scope_id, severity, status, signal_count,
+                          first_seen_at, last_seen_at, report, created_at, updated_at
+                   FROM asi_incident_cases WHERE tenant_id=%s"""
+        params: list[Any] = [tenant_id]
+        if status is not None:
+            query += " AND status=%s"
+            params.append(status)
+        query += " ORDER BY last_seen_at DESC, id DESC LIMIT %s"
+        params.append(limit)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(query, tuple(params))
+                rows = cursor.fetchall()
+        return [{
+            "case_id": str(row[0]),
+            "fingerprint": str(row[1]).strip(),
+            "scope_id": row[2],
+            "severity": row[3],
+            "status": row[4],
+            "signal_count": row[5],
+            "first_seen_at": row[6].isoformat(),
+            "last_seen_at": row[7].isoformat(),
+            "report": row[8] if isinstance(row[8], dict) else json.loads(row[8]),
+            "created_at": row[9].isoformat(),
+            "updated_at": row[10].isoformat(),
+        } for row in rows]
+
+    def update_case_status(
+        self, *, tenant_id: str, case_id: str, status: str,
+        actor_user_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply a guarded case-lifecycle transition and append an audit event."""
+        tenant_id = self._tenant(tenant_id)
+        try:
+            case_uuid = str(UUID(case_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("case_id must be a UUID") from exc
+        allowed_transitions = {
+            "open": {"investigating", "resolved", "false_positive"},
+            "investigating": {"open", "resolved", "false_positive"},
+            "resolved": {"investigating"},
+            "false_positive": {"open"},
+        }
+        if status not in allowed_transitions:
+            raise ValueError("status is invalid")
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(
+                    """SELECT status FROM asi_incident_cases
+                       WHERE tenant_id=%s AND id=%s FOR UPDATE""",
+                    (tenant_id, case_uuid),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise LookupError("Incident case not found.")
+                current = row[0]
+                if status not in allowed_transitions.get(current, set()):
+                    raise ValueError(f"transition from {current} to {status} is not allowed")
+                cursor.execute(
+                    """UPDATE asi_incident_cases SET status=%s, updated_at=now()
+                       WHERE tenant_id=%s AND id=%s
+                       RETURNING id, fingerprint, scope_id, severity, status,
+                                 signal_count, first_seen_at, last_seen_at, created_at, updated_at""",
+                    (status, tenant_id, case_uuid),
+                )
+                updated = cursor.fetchone()
+                append_audit_event(
+                    cursor,
+                    tenant_id=tenant_id,
+                    action="asi.incident_status_changed",
+                    resource_type="asi_incident_case",
+                    resource_id=case_uuid,
+                    authorization_reference=None,
+                    event_data={"previous_status": current, "new_status": status},
+                    actor_user_id=actor_user_id,
+                )
+        return {
+            "case_id": str(updated[0]),
+            "fingerprint": str(updated[1]).strip(),
+            "scope_id": updated[2],
+            "severity": updated[3],
+            "status": updated[4],
+            "signal_count": updated[5],
+            "first_seen_at": updated[6].isoformat(),
+            "last_seen_at": updated[7].isoformat(),
+            "created_at": updated[8].isoformat(),
+            "updated_at": updated[9].isoformat(),
+        }
