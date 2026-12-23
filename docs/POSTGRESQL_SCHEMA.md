@@ -24,6 +24,6 @@ Apply migration 016 through the same controlled database migration process after
 
 ## ZX-ASI response approvals
 
-\`database/migrations/017_asi_response_approvals.sql\` adds tenant-isolated, expiring approval records bound to the exact response-preview digest. Approval decisions require an authenticated user UUID, reject self-approval, enforce expiry using the database clock, and append request/decision events to the hash-chained audit ledger. The approval record is governance evidence only: it is not an execution token and does not enable production mutations.
+\`database/migrations/017_asi_response_approvals.sql\` adds tenant-isolated, expiring approval records bound to the exact response-preview digest. Approval requests require at least one bounded evidence reference. Decisions require an authenticated user UUID, reject self-approval, enforce expiry using the database clock, and append request/decision events to the hash-chained audit ledger. The approval record is governance evidence only: it is not an execution token and does not enable production mutations.
 
 The approval API requires an OIDC-authenticated user identity; tenant API keys alone cannot request or decide approvals. A separate sandbox-tested action executor, fresh authorization checks, exact-target validation, idempotency, rollback, and post-action verification remain mandatory before any state-changing action can be enabled.
