@@ -143,6 +143,10 @@ export default function App() {
   const [incidentLoading, setIncidentLoading] = useState(false);
   const [approvalRequests, setApprovalRequests] = useState<ResponseApproval[]>([]);
   const [approvalLoading, setApprovalLoading] = useState(false);
+  const [approvalIncidentId, setApprovalIncidentId] = useState("");
+  const [approvalAction, setApprovalAction] = useState<"isolate_compute" | "revoke_session" | "rotate_credential" | "failover_service" | "restore_backup">("isolate_compute");
+  const [approvalTargetId, setApprovalTargetId] = useState("");
+  const [approvalReason, setApprovalReason] = useState("");
 
   const activeScan = scans.find((scan) => scan.scan_id === scanId);
   const page = sectionCopy[section];
@@ -342,6 +346,38 @@ export default function App() {
     } catch (error) {
       setNotice({ kind: "error", message: error instanceof Error ? error.message : "Incident correlation failed." });
     } finally { setIncidentLoading(false); }
+  }
+
+  async function createResponseApproval(event: FormEvent) {
+    event.preventDefault();
+    if (!approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim()) return;
+    setApprovalLoading(true);
+    try {
+      await request(
+        "/api/v1/asi/response/approvals",
+        apiKey,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            incident_id: approvalIncidentId.trim(),
+            actions: [{
+              action: approvalAction,
+              target_id: approvalTargetId.trim(),
+              reason: approvalReason.trim()
+            }],
+            evidence_refs: [],
+            expires_in_seconds: 900
+          })
+        },
+        apiBase
+      );
+      setApprovalTargetId("");
+      setApprovalReason("");
+      await loadApprovalQueue();
+      setNotice({ kind: "success", message: "Non-executable response preview submitted for independent approval." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not submit response approval request." });
+    } finally { setApprovalLoading(false); }
   }
 
   async function loadApprovalQueue() {
@@ -593,8 +629,26 @@ export default function App() {
               subtitle="Independent OIDC-admin review of exact-target response previews. Approval does not execute the proposed action."
               action={<button className="secondary-button" onClick={() => void loadApprovalQueue()} disabled={!connected || approvalLoading}>{approvalLoading ? "Loading…" : "Load pending approvals"}</button>}
             />
-            {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with enterprise SSO to review response approvals." /> :
-              approvalRequests.length ? <div className="assistant-history">
+            {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with enterprise SSO to review response approvals." /> : <>
+              <form className="assistant-form" onSubmit={createResponseApproval}>
+                <label htmlFor="approval-incident-id">Incident / case reference</label>
+                <input id="approval-incident-id" value={approvalIncidentId} onChange={(event) => setApprovalIncidentId(event.target.value)} maxLength={128} required placeholder="Paste an incident or case ID" />
+                <label htmlFor="approval-action">Proposed defensive action</label>
+                <select id="approval-action" value={approvalAction} onChange={(event) => setApprovalAction(event.target.value as typeof approvalAction)}>
+                  <option value="isolate_compute">Isolate compute resource</option>
+                  <option value="revoke_session">Revoke identity session</option>
+                  <option value="rotate_credential">Rotate exposed credential</option>
+                  <option value="failover_service">Fail over service</option>
+                  <option value="restore_backup">Restore from verified backup</option>
+                </select>
+                <label htmlFor="approval-target">Exact target ID</label>
+                <input id="approval-target" value={approvalTargetId} onChange={(event) => setApprovalTargetId(event.target.value)} maxLength={200} required placeholder="Exact resource / session reference" />
+                <label htmlFor="approval-reason">Evidence-based reason</label>
+                <textarea id="approval-reason" value={approvalReason} onChange={(event) => setApprovalReason(event.target.value)} maxLength={500} required rows={2} placeholder="Explain why this defensive action is proposed" />
+                <button className="primary-button" type="submit" disabled={approvalLoading || !approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim()}>{approvalLoading ? "Submitting…" : "Create preview & request approval"}</button>
+              </form>
+              <p className="table-footnote">Requires an OIDC admin session. This creates a preview and approval record only; it does not run the action.</p>
+              {approvalRequests.length ? <div className="assistant-history">
                 {approvalRequests.map((item) => <div className="assistant-history-event" key={item.approval_id}>
                   <span className="severity-label severity-medium">PENDING</span>
                   <div>
@@ -608,7 +662,9 @@ export default function App() {
                   </div>
                 </div>)}
               </div> : <EmptyState title="No pending approvals loaded" text="Load the queue to review tenant-scoped response approval requests. This requires an OIDC admin session." />}
+            </>}
             <p className="table-footnote">The requester cannot approve their own request. Every decision is audited. Approval records are not execution tokens; production actions remain disabled.</p>
+          </section>}
           </section>}
           {section === "risk" && <AnalysisPanel kind="risks" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Risk assessment" description="Deterministic assessment based on the evidence currently available." onRun={() => void loadAnalysis("risks")} findings={findings} />}
           {section === "dependencies" && <AnalysisPanel kind="dependencies" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Dependency analysis" description="Relationships and graph checks derived from the selected scan." onRun={() => void loadAnalysis("dependencies")} />}
