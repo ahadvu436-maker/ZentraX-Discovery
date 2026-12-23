@@ -64,6 +64,11 @@ class TelemetryIngestRequest(BaseModel):
     events: list[dict[str, Any]] = Field(min_length=1, max_length=5000)
 
 
+class ThreatIntelAnalysisRequest(BaseModel):
+    indicators: list[dict[str, Any]] = Field(min_length=1, max_length=5000)
+    events: list[dict[str, Any]] = Field(min_length=1, max_length=5000)
+
+
 class ScanAssistantRequest(BaseModel):
     question: str = Field(
         default="Analyze this scan and explain the most important evidence-backed risks and next steps.",
@@ -254,6 +259,25 @@ def ingest_security_telemetry(
     except Exception:
         raise HTTPException(status_code=503, detail="Tenant-authorized telemetry storage is unavailable.")
     return {"status": "accepted", **result}
+
+
+@router.post("/threat-intel/analyze")
+def analyze_threat_intelligence(
+    payload: ThreatIntelAnalysisRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Match caller-supplied indicators against authorized evidence; no feed fetching."""
+    _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "threat-intel-analysis", limit=20)
+    try:
+        from asi_core.threat_intel import ThreatIntelligenceMatcher
+        report = ThreatIntelligenceMatcher().analyze(
+            indicators=payload.indicators, events=payload.events
+        )
+        return report.as_dict()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @router.post("/chat")
