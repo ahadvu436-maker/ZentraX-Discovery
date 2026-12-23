@@ -28,6 +28,7 @@ def test_response_approval_requires_authenticated_oidc_identity():
             "target_id": "i-123",
             "reason": "Contain suspected compromise.",
         }],
+        evidence_refs=["finding-123"],
     )
     with pytest.raises(HTTPException) as error:
         create_response_approval(payload, request, tenant_id=TENANT)
