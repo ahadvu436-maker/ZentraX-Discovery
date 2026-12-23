@@ -148,22 +148,33 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
         and item.get("evidence").strip()
     }
     authorized_exposed_assets = set(authorized_exposure_evidence)
-    graph_nodes = [
-        {
-            "id": item["id"],
-            "internet_exposed": item["id"] in authorized_exposed_assets,
+    graph_nodes_by_id: dict[str, dict[str, Any]] = {}
+    for item in tasks["infrastructure"]["assets"]:
+        asset_id = item.get("id")
+        if not asset_id or asset_id in graph_nodes_by_id:
+            continue
+        graph_nodes_by_id[asset_id] = {
+            "id": asset_id,
+            "internet_exposed": asset_id in authorized_exposed_assets,
             "critical_asset": str(item.get("criticality") or "").lower() == "critical",
-            "evidence_ref": item.get("evidence_ref") or authorized_exposure_evidence.get(item["id"]),
+            "evidence_ref": item.get("evidence_ref") or authorized_exposure_evidence.get(asset_id),
         }
-        for item in tasks["infrastructure"]["assets"]
-        if item.get("id")
-    ]
+    graph_node_ids = set(graph_nodes_by_id)
+    raw_graph_edges = tasks["dependency"]["edges"]
     graph_edges = [
         {"source": edge["source_asset_id"], "target": edge["target_asset_id"]}
-        for edge in tasks["dependency"]["edges"]
-        if edge.get("source_asset_id") and edge.get("target_asset_id")
+        for edge in raw_graph_edges
+        if edge.get("source_asset_id") in graph_node_ids
+        and edge.get("target_asset_id") in graph_node_ids
     ]
-    attack_paths = AttackPathSimulator().simulate(nodes=graph_nodes, edges=graph_edges).as_dict()
+    attack_paths = AttackPathSimulator().simulate(
+        nodes=list(graph_nodes_by_id.values()), edges=graph_edges
+    ).as_dict()
+    excluded_edges = len(raw_graph_edges) - len(graph_edges)
+    if excluded_edges:
+        attack_paths["limitations"].append(
+            f"{excluded_edges} dependency edges with missing or duplicate inventory endpoints were excluded from path analysis."
+        )
     return {
         "status": "analysis_only",
         "attack_path_analysis": attack_paths,
