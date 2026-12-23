@@ -38,9 +38,10 @@ class PostgresResponseApprovalRepository:
 
     @staticmethod
     def _actor(value: str) -> str:
-        if not isinstance(value, str) or not value.strip() or len(value) > 200:
-            raise ValueError("authenticated actor identity is required")
-        return value.strip()
+        try:
+            return str(UUID(value))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("authenticated actor identity must be a UUID") from exc
 
     def create_request(
         self, *, tenant_id: str, incident_id: str, preview: dict[str, Any],
@@ -108,7 +109,7 @@ class PostgresResponseApprovalRepository:
                             "action_digest": digest,
                             "expires_in_seconds": expires_in_seconds,
                         },
-                        actor_user_id=None,
+                        actor_user_id=requested_by,
                     )
         return {
             "approval_id": str(approval_id),
@@ -147,12 +148,12 @@ class PostgresResponseApprovalRepository:
                 row = cursor.fetchone()
                 if row is None:
                     raise LookupError("Approval request not found.")
-                incident_id, digest, requested_by, current_status, expires_at = row
+                incident_id, digest, requested_by, current_status, expires_at, is_expired = row
                 if current_status != "pending":
                     raise ValueError("approval request is no longer pending")
                 if actor_user_id == requested_by:
                     raise PermissionError("The requester cannot approve or reject their own response plan.")
-                if expires_at <= datetime.now(expires_at.tzinfo):
+                if is_expired:
                     cursor.execute(
                         """UPDATE asi_response_approvals
                            SET status='expired', decided_at=now()
@@ -177,7 +178,7 @@ class PostgresResponseApprovalRepository:
                     }
                 cursor.execute(
                     """UPDATE asi_response_approvals
-                       SET status=%s, approved_by=%s, decided_at=now()
+                       SET status=%s, decided_by=%s, decided_at=now()
                        WHERE tenant_id=%s AND id=%s
                        RETURNING status, decided_at""",
                     (decision, actor_user_id, tenant_id, approval_uuid),
