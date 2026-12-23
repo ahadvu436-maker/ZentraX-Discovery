@@ -180,3 +180,14 @@ def test_list_requests_is_tenant_scoped_and_filters_pending_queue():
     assert cursor.statements[0][0].startswith("SELECT set_config('app.tenant_id'")
     assert "status=%s" in cursor.statements[1][0]
     assert cursor.statements[1][1] == (TENANT, "pending", 25)
+
+
+def test_repository_rejects_preview_bound_to_another_tenant():
+    value = preview()
+    value["tenant_id"] = "22222222-2222-4222-8222-222222222222"
+    repo = PostgresResponseApprovalRepository(connect_factory=lambda _: Connection(Cursor()))
+    with pytest.raises(ValueError, match="matching non-executable"):
+        repo.create_request(
+            tenant_id=TENANT, incident_id="incident-1",
+            preview=value, requested_by=REQUESTER,
+        )
