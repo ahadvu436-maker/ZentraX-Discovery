@@ -141,7 +141,7 @@ def build_response_preview(
         "incident_id": incident_id,
         "requested_by": requested_by,
         "action_digest": digest,
-        "evidence_refs": canonical["evidence_refs"],
+        "evidence_refs": sorted(set(refs)),
         "steps": steps,
         "execution_enabled": False,
         "production_mutations_enabled": False,
