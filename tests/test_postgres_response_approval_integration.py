@@ -126,7 +126,8 @@ def test_expired_response_approval_cannot_be_approved():
     with psycopg.connect(os.environ["POSTGRES_ADMIN_DSN"]) as connection:
         connection.execute(
             """UPDATE asi_response_approvals
-               SET expires_at=now() - interval '1 second'
+               SET created_at=now() - interval '2 minutes',
+                   expires_at=now() - interval '1 second'
                WHERE id=%s AND tenant_id=%s""",
             (created["approval_id"], TENANT_A),
         )
