@@ -106,6 +106,11 @@ class ResponsePreviewRequest(BaseModel):
     evidence_refs: list[str] = Field(default_factory=list, max_length=100)
 
 
+
+class IncidentStatusRequest(BaseModel):
+    status: Literal["open", "investigating", "resolved", "false_positive"]
+
+
 def tenant_from_key(
     request: Request,
     x_api_key: str | None = Header(default=None),
@@ -279,6 +284,53 @@ def ingest_security_telemetry(
     except Exception:
         raise HTTPException(status_code=503, detail="Tenant-authorized telemetry storage is unavailable.")
     return {"status": "accepted", **result}
+
+
+@router.get("/incidents/cases")
+def list_incident_cases(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    status: Literal["open", "investigating", "resolved", "false_positive"] | None = None,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "incident-cases-read", limit=30)
+    try:
+        from backend.app.postgres_incident_repository import PostgresIncidentRepository
+        cases = PostgresIncidentRepository().list_cases(
+            tenant_id=tenant_id, limit=limit, status=status
+        )
+        return {"cases": cases, "count": len(cases)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Incident case storage is unavailable.")
+
+
+@router.patch("/incidents/cases/{case_id}/status")
+def update_incident_case_status(
+    case_id: str,
+    payload: IncidentStatusRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "incident-case-update", limit=20)
+    try:
+        from backend.app.postgres_incident_repository import PostgresIncidentRepository
+        case = PostgresIncidentRepository().update_case_status(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            status=payload.status,
+            actor_user_id=getattr(request.state, "asi_user_id", None),
+        )
+        return {"case": case}
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Incident case not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Incident case update is unavailable.")
 
 
 @router.get("/incidents/correlate")
