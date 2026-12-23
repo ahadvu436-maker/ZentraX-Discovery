@@ -59,8 +59,11 @@ class PostgresResponseApprovalRepository:
             or preview.get("production_mutations_enabled") is not False
             or preview.get("incident_id") != incident_id
             or preview.get("requested_by") != requested_by
+            or not isinstance(preview.get("evidence_refs"), list)
+            or not preview.get("evidence_refs")
+            or any(not isinstance(ref, str) or not ref.strip() for ref in preview.get("evidence_refs", []))
         ):
-            raise ValueError("a matching non-executable response preview is required")
+            raise ValueError("a matching non-executable response preview with evidence references is required")
         digest = preview.get("action_digest")
         if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
             raise ValueError("preview action_digest must be a lowercase SHA-256 hex digest")
