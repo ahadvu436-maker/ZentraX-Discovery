@@ -32,7 +32,10 @@ def test_incident_correlation_uses_persisted_tenant_telemetry(monkeypatch):
     with patch("backend.app.asi_api._enforce_rate_limit") as limiter, patch(
         "backend.app.postgres_telemetry_store.PostgresTelemetryStore.list_recent_events",
         return_value=[_record()],
-    ) as read_events:
+    ) as read_events, patch(
+        "backend.app.postgres_incident_repository.PostgresIncidentRepository.persist_correlation",
+        return_value=[{"case_id": "case-1", "status": "open", "severity": "high"}],
+    ) as persist_cases:
         result = correlate_recent_incidents(
             request,
             lookback_hours=24,
@@ -45,7 +48,9 @@ def test_incident_correlation_uses_persisted_tenant_telemetry(monkeypatch):
     assert result["detection_findings"][0]["code"] == "CLOUD_PUBLIC_INGRESS_OPENED"
     assert result["incidents"][0]["severity"] == "high"
     assert result["incidents"][0]["status"] == "correlation_hypothesis_requires_investigation"
+    assert result["persisted_cases"][0]["case_id"] == "case-1"
     read_events.assert_called_once()
+    persist_cases.assert_called_once()
     limiter.assert_called_once_with(
         "12345678-1234-5678-1234-567812345678",
         "incident-correlation",
