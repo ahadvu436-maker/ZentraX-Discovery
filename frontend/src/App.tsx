@@ -15,6 +15,22 @@ type AnalysisKind = "risks" | "dependencies" | "backup";
 type AnalysisResult = { kind: AnalysisKind; data: Record<string, unknown> };
 type ASIScanAnalysis = {
   status: string;
+  analysis_completeness: "complete" | "partial";
+  specialist_errors: Array<{ agent: string; code: string }>;
+  attack_path_analysis: {
+    status: string;
+    paths: Array<{
+      entry_node: string;
+      critical_asset: string;
+      node_path: string[];
+      hop_count: number;
+      evidence_refs: string[];
+      explanation: string;
+      confidence: string;
+      status: string;
+    }>;
+    limitations: string[];
+  };
   scan_id: string;
   scan_status: string;
   question: string;
@@ -410,6 +426,36 @@ export default function App() {
                 <button className="primary-button" type="submit" disabled={assistantLoading || !assistantQuestion.trim()}>{assistantLoading ? "Analyzing scan…" : "Analyze selected scan"} <Sparkles size={15} /></button>
               </form>
               {assistantResult && <div className="assistant-results">
+                <div className="assistant-history">
+                  <div className="assistant-history-heading">
+                    <b>Analysis validation</b>
+                    <small>{assistantResult.analysis_completeness === "complete" ? "All registered specialists returned validated results" : "Partial analysis — specialist failure detected"}</small>
+                  </div>
+                  {assistantResult.specialist_errors.length > 0 && assistantResult.specialist_errors.map((item, index) =>
+                    <div className="assistant-history-event" key={item.agent + index}>
+                      <span className="severity-label severity-medium">PARTIAL</span>
+                      <div><b>{item.agent}</b><p>{item.code}</p><small>This specialist result was excluded; other validated results are retained.</small></div>
+                    </div>
+                  )}
+                </div>
+                <div className="assistant-history">
+                  <div className="assistant-history-heading">
+                    <b>Attack-path simulation</b>
+                    <small>{assistantResult.attack_path_analysis.paths.length} candidate path(s) · {assistantResult.attack_path_analysis.status}</small>
+                  </div>
+                  {assistantResult.attack_path_analysis.paths.length > 0 ? assistantResult.attack_path_analysis.paths.map((path, index) =>
+                    <div className="assistant-history-event" key={path.entry_node + path.critical_asset + index}>
+                      <span className="severity-label severity-high">SIMULATED</span>
+                      <div>
+                        <b>{path.entry_node} → {path.critical_asset}</b>
+                        <p>{path.node_path.join(" → ")}</p>
+                        <small>{path.hop_count} hop(s) · {path.confidence} · {path.status}</small>
+                        {path.evidence_refs.length > 0 && <small>Evidence: {path.evidence_refs.join(", ")}</small>}
+                      </div>
+                    </div>
+                  ) : <p className="assistant-no-findings">No path was found in the supplied authorized dependency graph. This does not prove that no attack path exists.</p>}
+                  {assistantResult.attack_path_analysis.limitations.map((item, index) => <small className="assistant-history-limit" key={index}>{item}</small>)}
+                </div>
                 {assistantResult.assistant_answer && <div className="assistant-model-answer"><b>ASI:One synthesis</b><p>{assistantResult.assistant_answer}</p><small>External model output · Verify important claims against the evidence below.</small></div>}
                 <div className="assistant-specialists">{assistantResult.results.map((item) => <details className="assistant-specialist" key={item.agent} open>
                   <summary><span>{item.agent}</span><small>{item.findings.length} findings</small></summary>
