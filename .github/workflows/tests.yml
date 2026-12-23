@@ -17,7 +17,7 @@ jobs:
       ASI_ONE_API_KEY: ${{ secrets.ASI_ONE_API_KEY }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -65,7 +65,7 @@ jobs:
       POSTGRES_ADMIN_DSN: postgresql://postgres:postgres@localhost:5432/zentrax_test
     steps:
       - name: Check out repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -154,7 +154,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - name: Install PostgreSQL 16 client tools and age
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
@@ -176,7 +176,7 @@ jobs:
         working-directory: frontend
     steps:
       - name: Check out repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
@@ -197,7 +197,7 @@ jobs:
       ARCHIVE_NAME: ZentraX-Discovery-${{ github.sha }}.zip
     steps:
       - name: Check out repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
       - name: Package complete source tree
