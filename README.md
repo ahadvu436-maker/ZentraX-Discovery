@@ -44,7 +44,7 @@ uvicorn backend.app.main:app --reload
 pytest -q
 ```
 
-For a local demo, see [docs/LOCAL_DEMO.md](docs/LOCAL_DEMO.md). For PostgreSQL and worker deployment, see [docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md](docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md). OIDC configuration is documented in [docs/OIDC_SESSION_SETUP.md](docs/OIDC_SESSION_SETUP.md). Use [docs/STAGING_PREFLIGHT.md](docs/STAGING_PREFLIGHT.md) to validate staging configuration before startup, then use [docs/STAGING_ACCEPTANCE_RUNBOOK.md](docs/STAGING_ACCEPTANCE_RUNBOOK.md) to execute and record customer-authorized staging gates.
+For a local demo, see [docs/LOCAL_DEMO.md](docs/LOCAL_DEMO.md). For PostgreSQL and worker deployment, see [docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md](docs/ENTERPRISE_RUNTIME_DEPLOYMENT.md). OIDC configuration is documented in [docs/OIDC_SESSION_SETUP.md](docs/OIDC_SESSION_SETUP.md). Use [docs/STAGING_PREFLIGHT.md](docs/STAGING_PREFLIGHT.md) to validate staging configuration before startup, then use [docs/STAGING_ACCEPTANCE_RUNBOOK.md](docs/STAGING_ACCEPTANCE_RUNBOOK.md) to execute and record customer-authorized staging gates. For the USA parent / Bangladesh subsidiary launch sequence, see [docs/DUAL_MARKET_LAUNCH_EXECUTION.md](docs/DUAL_MARKET_LAUNCH_EXECUTION.md); for a customer-specific paid pilot scope, adapt [docs/ENTERPRISE_PILOT_SOW_TEMPLATE.md](docs/ENTERPRISE_PILOT_SOW_TEMPLATE.md) with qualified counsel.
 
 ## Production readiness boundary
 
