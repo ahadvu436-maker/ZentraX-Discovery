@@ -441,7 +441,7 @@ def update_incident_case_status(
         raise HTTPException(status_code=503, detail="Incident case update is unavailable.")
 
 
-@router.get("/incidents/correlate")
+@router.post("/incidents/correlate")
 def correlate_recent_incidents(
     request: Request,
     lookback_hours: int = Query(default=24, ge=1, le=720),
