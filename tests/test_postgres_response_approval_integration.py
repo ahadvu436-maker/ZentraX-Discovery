@@ -140,3 +140,38 @@ def test_expired_response_approval_cannot_be_approved():
     assert result["status"] == "expired"
     assert result["execution_enabled"] is False
     assert result["production_mutations_enabled"] is False
+
+
+def test_expired_pending_request_is_closed_before_same_digest_is_re_requested():
+    _seed_users()
+    repository = PostgresResponseApprovalRepository()
+    preview = _preview(
+        incident_id="ci-re-request-incident",
+        target_id="ci-re-request-target",
+    )
+    first = repository.create_request(
+        tenant_id=TENANT_A,
+        incident_id="ci-re-request-incident",
+        preview=preview,
+        requested_by=REQUESTER,
+        expires_in_seconds=60,
+    )
+    with psycopg.connect(os.environ["POSTGRES_ADMIN_DSN"]) as connection:
+        connection.execute(
+            """UPDATE asi_response_approvals
+               SET created_at=now() - interval '2 minutes',
+                   expires_at=now() - interval '1 second'
+               WHERE id=%s AND tenant_id=%s""",
+            (first["approval_id"], TENANT_A),
+        )
+    second = repository.create_request(
+        tenant_id=TENANT_A,
+        incident_id="ci-re-request-incident",
+        preview=preview,
+        requested_by=REQUESTER,
+        expires_in_seconds=3600,
+    )
+    assert second["created"] is True
+    assert second["approval_id"] != first["approval_id"]
+    expired = repository.list_requests(tenant_id=TENANT_A, status="expired", limit=100)
+    assert any(item["approval_id"] == first["approval_id"] for item in expired)
