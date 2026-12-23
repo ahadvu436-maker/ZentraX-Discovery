@@ -137,19 +137,23 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
     historical = compare_scans(scan, previous_scan)
     workflow = AnalysisWorkflow(build_default_registry())
     outcome = workflow.run(str(tenant_id or scan.get("tenant_id") or "tenant-context"), tasks)
-    authorized_exposed_assets = {
-        item.get("asset_id")
+    authorized_exposure_evidence = {
+        item.get("asset_id"): item.get("evidence")
         for item in tasks["exposure"]["observations"]
-        if item.get("in_authorized_scope") is True
+        if item.get("asset_id")
+        and item.get("in_authorized_scope") is True
         and str(item.get("exposure_type", "")).lower()
         in {"public_admin", "public_storage", "unrestricted_management", "public_ingress"}
+        and isinstance(item.get("evidence"), str)
+        and item.get("evidence").strip()
     }
+    authorized_exposed_assets = set(authorized_exposure_evidence)
     graph_nodes = [
         {
             "id": item["id"],
             "internet_exposed": item["id"] in authorized_exposed_assets,
             "critical_asset": str(item.get("criticality") or "").lower() == "critical",
-            "evidence_ref": item.get("evidence_ref"),
+            "evidence_ref": item.get("evidence_ref") or authorized_exposure_evidence.get(item["id"]),
         }
         for item in tasks["infrastructure"]["assets"]
         if item.get("id")
