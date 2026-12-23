@@ -191,3 +191,19 @@ def test_repository_rejects_preview_bound_to_another_tenant():
             tenant_id=TENANT, incident_id="incident-1",
             preview=value, requested_by=REQUESTER,
         )
+
+
+@pytest.mark.parametrize("tamper", [
+    lambda value: value.update(action_digest="0" * 64),
+    lambda value: value["steps"][0].update(target_id="attacker-selected-target"),
+    lambda value: value["steps"][0].update(execution_enabled=True),
+])
+def test_repository_rejects_tampered_preview_digest_or_steps(tamper):
+    value = preview()
+    tamper(value)
+    repo = PostgresResponseApprovalRepository(connect_factory=lambda _: Connection(Cursor()))
+    with pytest.raises(ValueError, match="digest or step content"):
+        repo.create_request(
+            tenant_id=TENANT, incident_id="incident-1",
+            preview=value, requested_by=REQUESTER,
+        )
