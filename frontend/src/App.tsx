@@ -627,7 +627,7 @@ export default function App() {
             <PanelHeader
               title="Response approval queue"
               subtitle="Independent OIDC-admin review of exact-target response previews. Approval does not execute the proposed action."
-              action={<button className="secondary-button" onClick={() => void loadApprovalQueue()} disabled={!connected || approvalLoading}>{approvalLoading ? "Loading…" : "Load pending approvals"}</button>}
+              action={<button className="secondary-button" onClick={() => void loadApprovalQueue()} disabled={!connected || !!apiKey.trim() || approvalLoading}>{approvalLoading ? "Loading…" : "Load pending approvals"}</button>}
             />
             {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with enterprise SSO to review response approvals." /> : <>
               <form className="assistant-form" onSubmit={createResponseApproval}>
@@ -645,9 +645,9 @@ export default function App() {
                 <input id="approval-target" value={approvalTargetId} onChange={(event) => setApprovalTargetId(event.target.value)} maxLength={200} required placeholder="Exact resource / session reference" />
                 <label htmlFor="approval-reason">Evidence-based reason</label>
                 <textarea id="approval-reason" value={approvalReason} onChange={(event) => setApprovalReason(event.target.value)} maxLength={500} required rows={2} placeholder="Explain why this defensive action is proposed" />
-                <button className="primary-button" type="submit" disabled={approvalLoading || !approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim()}>{approvalLoading ? "Submitting…" : "Create preview & request approval"}</button>
+                <button className="primary-button" type="submit" disabled={approvalLoading || !!apiKey.trim() || !approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim()}>{approvalLoading ? "Submitting…" : "Create preview & request approval"}</button>
               </form>
-              <p className="table-footnote">Requires an OIDC admin session. This creates a preview and approval record only; it does not run the action.</p>
+              <p className="table-footnote">Requires an OIDC admin session with no tenant API key selected. This creates a preview and approval record only; it does not run the action.</p>
               {approvalRequests.length ? <div className="assistant-history">
                 {approvalRequests.map((item) => <div className="assistant-history-event" key={item.approval_id}>
                   <span className="severity-label severity-medium">PENDING</span>
@@ -656,8 +656,8 @@ export default function App() {
                     <p>Requested by {item.requested_by} · Expires {formatDate(item.expires_at)}</p>
                     {item.preview.steps.map((step, index) => <small key={index}>{step.label}: {step.target_id} — {step.reason}</small>)}
                     <div className="heading-actions">
-                      <button className="secondary-button" onClick={() => void decideApproval(item.approval_id, "rejected")} disabled={approvalLoading}>Reject</button>
-                      <button className="primary-button" onClick={() => void decideApproval(item.approval_id, "approved")} disabled={approvalLoading}>Approve</button>
+                      <button className="secondary-button" onClick={() => void decideApproval(item.approval_id, "rejected")} disabled={approvalLoading || !!apiKey.trim()}>Reject</button>
+                      <button className="primary-button" onClick={() => void decideApproval(item.approval_id, "approved")} disabled={approvalLoading || !!apiKey.trim()}>Approve</button>
                     </div>
                   </div>
                 </div>)}
