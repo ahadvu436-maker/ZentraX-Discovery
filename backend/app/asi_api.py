@@ -554,6 +554,7 @@ def analyze(
         raise HTTPException(status_code=422, detail=str(exc))
     return {
         "status": "analysis_only",
+        "analysis_completeness": "partial" if outcome.errors else "complete",
         "results": [asdict(item) for item in outcome.results],
         "specialist_errors": [asdict(item) for item in outcome.errors],
         "notice": "Analyses use only supplied evidence. No network scans, exploitation, remediation, or restore actions are performed.",
