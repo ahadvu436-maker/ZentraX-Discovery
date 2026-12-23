@@ -665,7 +665,6 @@ export default function App() {
             </>}
             <p className="table-footnote">The requester cannot approve their own request. Every decision is audited. Approval records are not execution tokens; production actions remain disabled.</p>
           </section>}
-          </section>}
           {section === "risk" && <AnalysisPanel kind="risks" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Risk assessment" description="Deterministic assessment based on the evidence currently available." onRun={() => void loadAnalysis("risks")} findings={findings} />}
           {section === "dependencies" && <AnalysisPanel kind="dependencies" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Dependency analysis" description="Relationships and graph checks derived from the selected scan." onRun={() => void loadAnalysis("dependencies")} />}
           {section === "recovery" && <AnalysisPanel kind="backup" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Backup & recovery evidence" description="Configuration evidence only. No restore test is initiated by this console." onRun={() => void loadAnalysis("backup")} />}
