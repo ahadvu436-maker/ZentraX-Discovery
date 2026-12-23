@@ -110,7 +110,7 @@ class ResponsePreviewRequest(BaseModel):
 class ResponseApprovalCreateRequest(BaseModel):
     incident_id: str = Field(min_length=1, max_length=128)
     actions: list[ResponseActionInput] = Field(min_length=1, max_length=10)
-    evidence_refs: list[str] = Field(default_factory=list, max_length=100)
+    evidence_refs: list[str] = Field(min_length=1, max_length=100)
     expires_in_seconds: int = Field(default=900, ge=60, le=3600)
 
 
