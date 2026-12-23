@@ -6,6 +6,7 @@ starts scans, calls cloud APIs, changes infrastructure, or initiates recovery.
 from __future__ import annotations
 
 from typing import Any
+from dataclasses import asdict
 import json
 
 from asi_core.integrations.history import compare_scans
@@ -187,6 +188,7 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
         "scan_id": scan["scan_id"],
         "scan_status": scan.get("status"),
         "historical_comparison": historical,
+        "specialist_errors": [asdict(item) for item in outcome.errors],
         "results": [
             {
                 "agent": result.agent,
