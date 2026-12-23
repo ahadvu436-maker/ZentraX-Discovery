@@ -51,7 +51,15 @@ class AttackPathSimulator:
                 if current in crowns:
                     paths.append({"entry_node": start, "critical_asset": current,
                         "node_path": path, "hop_count": len(path)-1,
-                        "evidence_refs": [by_id[n].get("evidence_ref") for n in path if isinstance(by_id[n].get("evidence_ref"), str)],
+                        "evidence_refs": list(dict.fromkeys(
+                            ref
+                            for node_id in path
+                            for ref in (
+                                (by_id[node_id].get("evidence_refs") or [])
+                                + ([by_id[node_id].get("evidence_ref")] if isinstance(by_id[node_id].get("evidence_ref"), str) else [])
+                            )
+                            if isinstance(ref, str) and ref.strip()
+                        )),
                         "explanation": "A supplied exposure/dependency graph contains a path from an internet-exposed node to a critical asset.",
                         "confidence": "depends_on_graph_quality", "status": "simulated_path_requires_validation"})
                     continue
