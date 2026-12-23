@@ -423,6 +423,9 @@ def update_incident_case_status(
     tenant_id: str = Depends(tenant_from_key),
 ) -> dict:
     _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    actor = getattr(request.state, "asi_user_id", None)
+    if not actor:
+        raise HTTPException(status_code=403, detail="An authenticated OIDC user identity is required to change incident case status.")
     _enforce_rate_limit(tenant_id, "incident-case-update", limit=20)
     try:
         from backend.app.postgres_incident_repository import PostgresIncidentRepository
@@ -430,7 +433,7 @@ def update_incident_case_status(
             tenant_id=tenant_id,
             case_id=case_id,
             status=payload.status,
-            actor_user_id=getattr(request.state, "asi_user_id", None),
+            actor_user_id=str(actor),
         )
         return {"case": case}
     except LookupError:
