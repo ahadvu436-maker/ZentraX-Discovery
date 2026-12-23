@@ -470,6 +470,11 @@ def chat(
                     "events": scan_analysis["historical_comparison"]["events"][:30],
                     "limitations": scan_analysis["historical_comparison"]["limitations"],
                 },
+                "attack_path_analysis": {
+                    "status": scan_analysis["attack_path_analysis"]["status"],
+                    "paths": scan_analysis["attack_path_analysis"]["paths"][:20],
+                    "limitations": scan_analysis["attack_path_analysis"]["limitations"],
+                },
                 "specialists": [
                     {"agent": item["agent"], "summary": item["summary"], "findings": item["findings"][:20]}
                     for item in scan_analysis["results"]
@@ -610,6 +615,11 @@ def analyze_persisted_discovery_scan(
                 "baseline_scan_id": analysis["historical_comparison"]["baseline_scan_id"],
                 "events": analysis["historical_comparison"]["events"][:50],
                 "limitations": analysis["historical_comparison"]["limitations"],
+            },
+            "attack_path_analysis": {
+                "status": analysis["attack_path_analysis"]["status"],
+                "paths": analysis["attack_path_analysis"]["paths"][:20],
+                "limitations": analysis["attack_path_analysis"]["limitations"],
             },
             "specialists": [
                 {
