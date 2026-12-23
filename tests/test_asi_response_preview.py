@@ -78,3 +78,28 @@ def test_duplicate_action_target_pair_is_rejected():
 
 def test_tenant_binding_changes_digest():
     assert _preview()["action_digest"] != _preview(tenant_id="tenant-b")["action_digest"]
+
+
+def test_every_response_action_has_bounded_governance_and_recovery_metadata():
+    actions = [
+        "collect_evidence", "isolate_compute", "revoke_session",
+        "rotate_credential", "failover_service", "restore_backup",
+    ]
+    for action in actions:
+        result = build_response_preview(
+            tenant_id="tenant-a",
+            incident_id="incident-metadata",
+            requested_by="user-7",
+            actions=[{
+                "action": action,
+                "target_id": "exact-target-1",
+                "reason": "Evidence-backed defensive action proposal.",
+            }],
+            evidence_refs=["finding-1"],
+        )
+        step = result["steps"][0]
+        assert step["preconditions"]
+        assert step["blast_radius"]
+        assert step["rollback_plan"]
+        assert step["post_action_verification"]
+        assert step["execution_enabled"] is False
