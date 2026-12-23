@@ -57,6 +57,7 @@ class PostgresResponseApprovalRepository:
             or preview.get("status") != "preview_only"
             or preview.get("execution_enabled") is not False
             or preview.get("production_mutations_enabled") is not False
+            or preview.get("tenant_id") != tenant_id
             or preview.get("incident_id") != incident_id
             or preview.get("requested_by") != requested_by
             or not isinstance(preview.get("evidence_refs"), list)
