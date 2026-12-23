@@ -203,6 +203,8 @@ export default function App() {
         if (!session.ok) throw new Error("No active SSO session. Sign in with SSO or enter a tenant API key.");
       }
       await loadScans(apiKey.trim(), apiBase);
+      setIncidentCases([]);
+      setApprovalRequests([]);
       setConnected(true);
       setNotice({ kind: "success", message: "Connected. Data is restricted to the authenticated tenant and assigned role." });
     } catch (error) {
@@ -426,6 +428,8 @@ export default function App() {
     }
     setConnected(false); setApiKey(""); setScans([]); setScanId("");
     setAssets([]); setFindings([]); setAnalysis(null);
+    setIncidentCases([]); setApprovalRequests([]);
+    setApprovalIncidentId(""); setApprovalTargetId(""); setApprovalReason(""); setApprovalEvidenceRefs("");
     setNotice({ kind: "info", message: "Disconnected. Local credentials and scan data have been cleared from this page." });
   }
 
