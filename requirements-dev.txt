@@ -1,4 +1,4 @@
 # Development and test dependencies
 -r requirements-cloud.txt
-pytest>=9.0.3,<10
+pytest>=9.2.0,<10
 httpx2>=2.18,<3
