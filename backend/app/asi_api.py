@@ -328,8 +328,15 @@ def correlate_recent_incidents(
             for record in records
         ]
         report = IncidentCorrelationEngine().correlate(signals)
+        from backend.app.postgres_incident_repository import PostgresIncidentRepository
+        persisted_cases = PostgresIncidentRepository().persist_correlation(
+            tenant_id=tenant_id,
+            report=report,
+            actor_user_id=getattr(request.state, "asi_user_id", None),
+        )
         return {
             **report,
+            "persisted_cases": persisted_cases,
             "telemetry_records_reviewed": len(records),
             "detection_findings": detection.as_dict()["findings"],
             "lookback_hours": lookback_hours,
