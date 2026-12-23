@@ -56,7 +56,7 @@ def test_attack_path_analysis_links_authorized_exposure_to_critical_assets():
     assert paths[0]["critical_asset"] == "critical-database"
     assert paths[0]["node_path"] == ["internet-entry", "critical-database"]
     assert "cloudtrail:security-group-rule-1" in paths[0]["evidence_refs"]
-    assert "do not prove network reachability" in result["attack_path_analysis"]["limitations"]
+    assert any("do not prove network reachability" in item for item in result["attack_path_analysis"]["limitations"])
 
 
 def test_attack_path_analysis_excludes_unconfirmed_authorization_scope():
