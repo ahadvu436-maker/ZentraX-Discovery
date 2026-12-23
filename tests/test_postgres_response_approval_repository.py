@@ -197,6 +197,7 @@ def test_repository_rejects_preview_bound_to_another_tenant():
     lambda value: value.update(action_digest="0" * 64),
     lambda value: value["steps"][0].update(target_id="attacker-selected-target"),
     lambda value: value["steps"][0].update(execution_enabled=True),
+    lambda value: value.update(evidence_refs=["finding-1", "finding-1"]),
 ])
 def test_repository_rejects_tampered_preview_digest_or_steps(tamper):
     value = preview()
