@@ -157,7 +157,13 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
             "id": asset_id,
             "internet_exposed": asset_id in authorized_exposed_assets,
             "critical_asset": str(item.get("criticality") or "").lower() == "critical",
-            "evidence_ref": item.get("evidence_ref") or authorized_exposure_evidence.get(asset_id),
+            "evidence_ref": item.get("evidence_ref"),
+            "evidence_refs": [
+                value for value in (
+                    item.get("evidence_ref"),
+                    authorized_exposure_evidence.get(asset_id),
+                ) if isinstance(value, str) and value.strip()
+            ],
         }
     graph_node_ids = set(graph_nodes_by_id)
     raw_graph_edges = tasks["dependency"]["edges"]
