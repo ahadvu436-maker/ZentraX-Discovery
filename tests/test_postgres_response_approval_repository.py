@@ -159,3 +159,24 @@ def test_repository_rejects_invalid_preview_and_actor():
             tenant_id=TENANT, incident_id="incident-1",
             preview={"status": "completed"}, requested_by=REQUESTER,
         )
+
+
+def test_list_requests_is_tenant_scoped_and_filters_pending_queue():
+    class ListCursor(Cursor):
+        def execute(self, sql, params=None):
+            self.statements.append((sql, params))
+        def fetchall(self):
+            return [(
+                uuid4(), "incident-1", "a" * 64, REQUESTER, None, "pending",
+                preview(), datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc),
+                datetime(2026, 12, 23, 10, 15, tzinfo=timezone.utc), None,
+            )]
+    cursor = ListCursor()
+    repo = PostgresResponseApprovalRepository(connect_factory=lambda _: Connection(cursor))
+    result = repo.list_requests(tenant_id=TENANT, status="pending", limit=25)
+    assert len(result) == 1
+    assert result[0]["status"] == "pending"
+    assert result[0]["execution_enabled"] is False
+    assert cursor.statements[0][0].startswith("SELECT set_config('app.tenant_id'")
+    assert "status=%s" in cursor.statements[1][0]
+    assert cursor.statements[1][1] == (TENANT, "pending", 25)
