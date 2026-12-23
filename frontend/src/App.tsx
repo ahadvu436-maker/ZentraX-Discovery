@@ -24,6 +24,10 @@ type ResponseApproval = {
       label: string;
       target_id: string;
       reason: string;
+      preconditions: string[];
+      blast_radius: string;
+      rollback_plan: string;
+      post_action_verification: string;
       requires_human_approval: boolean;
     }>;
   };
@@ -662,7 +666,14 @@ export default function App() {
                   <div>
                     <b>{item.incident_id}</b>
                     <p>Requested by {item.requested_by} · Expires {formatDate(item.expires_at)}</p>
-                    {item.preview.steps.map((step, index) => <small key={index}>{step.label}: {step.target_id} — {step.reason}</small>)}
+                    {item.preview.steps.map((step, index) => <div className="approval-step-details" key={index}>
+                      <b>{step.label}: {step.target_id}</b>
+                      <small>{step.reason}</small>
+                      <small>Blast radius: {step.blast_radius}</small>
+                      <small>Preconditions: {step.preconditions.join("; ")}</small>
+                      <small>Rollback: {step.rollback_plan}</small>
+                      <small>Verify: {step.post_action_verification}</small>
+                    </div>)}
                     <div className="heading-actions">
                       <button className="secondary-button" onClick={() => void decideApproval(item.approval_id, "rejected")} disabled={approvalLoading || !!apiKey.trim()}>Reject</button>
                       <button className="primary-button" onClick={() => void decideApproval(item.approval_id, "approved")} disabled={approvalLoading || !!apiKey.trim()}>Approve</button>
