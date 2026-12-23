@@ -1,6 +1,5 @@
 """Tenant-supplied threat-indicator matching; offline and analysis-only."""
 from __future__ import annotations
-import hashlib
 import ipaddress
 import re
 from dataclasses import dataclass
@@ -9,7 +8,7 @@ from urllib.parse import urlsplit
 
 _MAX_INDICATORS = 5000
 _MAX_EVENTS = 5000
-_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,63}$")
+_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$")
 
 @dataclass(frozen=True)
 class ThreatIntelReport:
