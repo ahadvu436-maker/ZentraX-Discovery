@@ -107,6 +107,17 @@ class ResponsePreviewRequest(BaseModel):
 
 
 
+class ResponseApprovalCreateRequest(BaseModel):
+    incident_id: str = Field(min_length=1, max_length=128)
+    actions: list[ResponseActionInput] = Field(min_length=1, max_length=10)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=100)
+    expires_in_seconds: int = Field(default=900, ge=60, le=3600)
+
+
+class ResponseApprovalDecisionRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+
+
 class IncidentStatusRequest(BaseModel):
     status: Literal["open", "investigating", "resolved", "false_positive"]
 
@@ -284,6 +295,82 @@ def ingest_security_telemetry(
     except Exception:
         raise HTTPException(status_code=503, detail="Tenant-authorized telemetry storage is unavailable.")
     return {"status": "accepted", **result}
+
+
+@router.post("/response/approvals", status_code=201)
+def create_response_approval(
+    payload: ResponseApprovalCreateRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Create a durable approval request for an exact non-executable preview."""
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    actor = getattr(request.state, "asi_user_id", None)
+    if not actor:
+        raise HTTPException(status_code=403, detail="An authenticated OIDC user identity is required for approval requests.")
+    _enforce_rate_limit(tenant_id, "response-approval-create", limit=10)
+    try:
+        preview = build_response_preview(
+            tenant_id=tenant_id,
+            incident_id=payload.incident_id,
+            requested_by=str(actor),
+            actions=[item.model_dump() for item in payload.actions],
+            evidence_refs=payload.evidence_refs,
+        )
+        from backend.app.postgres_response_approval_repository import PostgresResponseApprovalRepository
+        approval = PostgresResponseApprovalRepository().create_request(
+            tenant_id=tenant_id,
+            incident_id=payload.incident_id,
+            preview=preview,
+            requested_by=str(actor),
+            expires_in_seconds=payload.expires_in_seconds,
+        )
+        return {
+            "preview": preview,
+            "approval": approval,
+            "execution_enabled": False,
+            "production_mutations_enabled": False,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Durable response approval storage is unavailable.")
+
+
+@router.post("/response/approvals/{approval_id}/decision")
+def decide_response_approval(
+    approval_id: str,
+    payload: ResponseApprovalDecisionRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Record an independent human decision; approval does not execute an action."""
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    actor = getattr(request.state, "asi_user_id", None)
+    if not actor:
+        raise HTTPException(status_code=403, detail="An authenticated OIDC user identity is required to decide approvals.")
+    _enforce_rate_limit(tenant_id, "response-approval-decision", limit=10)
+    try:
+        from backend.app.postgres_response_approval_repository import PostgresResponseApprovalRepository
+        approval = PostgresResponseApprovalRepository().decide(
+            tenant_id=tenant_id,
+            approval_id=approval_id,
+            decision=payload.decision,
+            actor_user_id=str(actor),
+        )
+        return {
+            "approval": approval,
+            "execution_enabled": False,
+            "production_mutations_enabled": False,
+        }
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Approval request not found.")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Response approval decision storage is unavailable.")
 
 
 @router.get("/incidents/cases")
