@@ -5,7 +5,7 @@ from dataclasses import asdict
 import json
 import os
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from typing import Any, Literal
 
@@ -279,6 +279,74 @@ def ingest_security_telemetry(
     except Exception:
         raise HTTPException(status_code=503, detail="Tenant-authorized telemetry storage is unavailable.")
     return {"status": "accepted", **result}
+
+
+@router.get("/incidents/correlate")
+def correlate_recent_incidents(
+    request: Request,
+    lookback_hours: int = Query(default=24, ge=1, le=720),
+    limit: int = Query(default=1000, ge=1, le=5000),
+    scope_id: str | None = Query(default=None, min_length=1, max_length=500),
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Correlate integrity-checked, persisted telemetry for the authenticated tenant."""
+    _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "incident-correlation", limit=10)
+    if not os.getenv("ZENTRAX_POSTGRES_DSN"):
+        raise HTTPException(status_code=503, detail="Incident correlation requires the PostgreSQL runtime.")
+
+    try:
+        from backend.app.postgres_telemetry_store import PostgresTelemetryStore, TelemetryStoreError
+        from asi_core.detection import DetectionEngine
+        from asi_core.analytics.incident_correlation import IncidentCorrelationEngine
+
+        records = PostgresTelemetryStore().list_recent_events(
+            tenant_id=tenant_id,
+            lookback_hours=lookback_hours,
+            limit=limit,
+            scope_id=scope_id,
+        )
+        events = [record["payload"] for record in records]
+        detection = DetectionEngine().analyze({"events": events})
+        severity_by_ref = {
+            ref: finding.severity
+            for finding in detection.findings
+            for ref in finding.evidence_refs
+        }
+        signals = [
+            {
+                "signal_id": f"{record['source']}:{record['event_id']}",
+                "scope_id": record["scope_id"],
+                "category": record["event_type"],
+                "severity": severity_by_ref.get(record["evidence_ref"], "info"),
+                "observed_at": record["observed_at"],
+                "evidence_refs": [record["evidence_ref"]],
+                "source": record["source"],
+                "summary": record["payload"].get("summary") or record["event_type"],
+                "confidence": "medium" if record["evidence_ref"] in severity_by_ref else "unclassified",
+            }
+            for record in records
+        ]
+        report = IncidentCorrelationEngine().correlate(signals)
+        return {
+            **report,
+            "telemetry_records_reviewed": len(records),
+            "detection_findings": detection.as_dict()["findings"],
+            "lookback_hours": lookback_hours,
+            "scope_filter": scope_id,
+            "notice": (
+                "Incidents are correlation hypotheses from integrity-checked persisted telemetry. "
+                "They do not establish causality or compromise and require human investigation. "
+                "No containment or infrastructure changes are performed."
+            ),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except Exception as exc:
+        # Do not leak database details or stored tenant evidence in API errors.
+        raise HTTPException(status_code=503, detail="Tenant telemetry retrieval or integrity validation is unavailable.")
 
 
 @router.post("/threat-intel/analyze")
