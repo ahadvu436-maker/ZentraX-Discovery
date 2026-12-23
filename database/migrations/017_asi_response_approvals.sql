@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS asi_response_approvals (
     incident_id TEXT NOT NULL CHECK (length(incident_id) BETWEEN 1 AND 128),
     action_digest CHAR(64) NOT NULL CHECK (length(action_digest) = 64),
     requested_by TEXT NOT NULL CHECK (length(requested_by) BETWEEN 1 AND 200),
-    approved_by TEXT,
+    decided_by TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending','approved','rejected','expired')),
     preview JSONB NOT NULL,
@@ -14,9 +14,9 @@ CREATE TABLE IF NOT EXISTS asi_response_approvals (
     decided_at TIMESTAMPTZ,
     CHECK (expires_at > created_at),
     CHECK (
-        (status = 'pending' AND approved_by IS NULL AND decided_at IS NULL)
+        (status = 'pending' AND decided_by IS NULL AND decided_at IS NULL)
         OR
-        (status IN ('approved','rejected') AND approved_by IS NOT NULL AND decided_at IS NOT NULL)
+        (status IN ('approved','rejected') AND decided_by IS NOT NULL AND decided_at IS NOT NULL)
         OR
         (status = 'expired' AND decided_at IS NOT NULL)
     )
