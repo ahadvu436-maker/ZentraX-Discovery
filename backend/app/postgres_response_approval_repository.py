@@ -105,6 +105,29 @@ class PostgresResponseApprovalRepository:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
                 cursor.execute(
+                    """UPDATE asi_response_approvals
+                       SET status='expired', decided_at=now()
+                       WHERE tenant_id=%s AND action_digest=%s AND requested_by=%s
+                         AND status='pending' AND expires_at <= now()
+                       RETURNING id, incident_id, action_digest""",
+                    (tenant_id, digest, requested_by),
+                )
+                for expired_id, expired_incident, expired_digest in cursor.fetchall():
+                    append_audit_event(
+                        cursor,
+                        tenant_id=tenant_id,
+                        action="asi.response_approval_expired",
+                        resource_type="asi_response_approval",
+                        resource_id=str(expired_id),
+                        authorization_reference=None,
+                        event_data={
+                            "incident_id": expired_incident,
+                            "action_digest": str(expired_digest).strip(),
+                            "reason": "expired_before_duplicate_request",
+                        },
+                        actor_user_id=None,
+                    )
+                cursor.execute(
                     """INSERT INTO asi_response_approvals
                        (tenant_id, incident_id, action_digest, requested_by, preview, expires_at)
                        VALUES (%s,%s,%s,%s,%s::jsonb,now() + (%s * interval '1 second'))
@@ -258,6 +281,8 @@ class PostgresResponseApprovalRepository:
         if status is not None:
             query += " AND status=%s"
             params.append(status)
+        if status == "pending":
+            query += " AND expires_at > now()"
         query += " ORDER BY created_at DESC, id DESC LIMIT %s"
         params.append(limit)
         with self._connect() as connection:
