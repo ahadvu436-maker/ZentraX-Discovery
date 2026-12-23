@@ -20,3 +20,10 @@ See [POSTGRESQL_BACKUP_RESTORE.md](POSTGRESQL_BACKUP_RESTORE.md) for guarded cus
 The API correlation flow reads only the authenticated tenant's persisted telemetry, verifies each stored payload digest before analysis, creates correlation hypotheses, upserts cases by tenant plus fingerprint, and appends each correlation event to the existing hash-chained audit ledger. Repeated processing of the same signal set resolves to the same case rather than creating duplicate cases.
 
 Apply migration 016 through the same controlled database migration process after migrations 001–015. Do not assume a code deployment automatically applies SQL migrations. Verify the migration on a disposable PostgreSQL instance, confirm ENABLE ROW LEVEL SECURITY and FORCE ROW LEVEL SECURITY, and test cross-tenant denial using the non-owner zentrax_app role before staging acceptance.
+
+
+## ZX-ASI response approvals
+
+\`database/migrations/017_asi_response_approvals.sql\` adds tenant-isolated, expiring approval records bound to the exact response-preview digest. Approval decisions require an authenticated user UUID, reject self-approval, enforce expiry using the database clock, and append request/decision events to the hash-chained audit ledger. The approval record is governance evidence only: it is not an execution token and does not enable production mutations.
+
+The approval API requires an OIDC-authenticated user identity; tenant API keys alone cannot request or decide approvals. A separate sandbox-tested action executor, fresh authorization checks, exact-target validation, idempotency, rollback, and post-action verification remain mandatory before any state-changing action can be enabled.
