@@ -16,6 +16,7 @@ from asi_core.service import IntelligenceService
 from asi_core.agents.defaults import build_default_registry
 from asi_core.orchestration.workflow import AnalysisWorkflow
 from asi_core.integrations.discovery import analyze_persisted_scan
+from asi_core.governance.response_preview import build_response_preview, ResponsePreviewError
 
 router = APIRouter(prefix="/api/v1/asi", tags=["intelligence"])
 _registry = build_default_registry()
@@ -84,6 +85,25 @@ class ScanAssistantRequest(BaseModel):
         if not value.strip():
             raise ValueError("question must not be blank")
         return value
+
+
+class ResponseActionInput(BaseModel):
+    action: Literal[
+        "collect_evidence",
+        "isolate_compute",
+        "revoke_session",
+        "rotate_credential",
+        "failover_service",
+        "restore_backup",
+    ]
+    target_id: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ResponsePreviewRequest(BaseModel):
+    incident_id: str = Field(min_length=1, max_length=128)
+    actions: list[ResponseActionInput] = Field(min_length=1, max_length=10)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=100)
 
 
 def tenant_from_key(
@@ -359,6 +379,31 @@ def chat(
         message = str(exc)
         status = 503 if "not configured" in message or "unavailable" in message else 502
         raise HTTPException(status_code=status, detail=message)
+
+
+@router.post("/response/preview")
+def preview_response_plan(
+    payload: ResponsePreviewRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Create a tenant-bound, non-executable defensive response preview.
+
+    This endpoint never isolates resources, revokes sessions, rotates secrets,
+    changes cloud policies, fails over services, or restores backups.
+    """
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "response-preview", limit=10)
+    try:
+        return build_response_preview(
+            tenant_id=tenant_id,
+            incident_id=payload.incident_id,
+            requested_by=getattr(request.state, "asi_user_id", None) or "tenant-api-key",
+            actions=[item.model_dump() for item in payload.actions],
+            evidence_refs=payload.evidence_refs,
+        )
+    except ResponsePreviewError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @router.post("/analysis")
