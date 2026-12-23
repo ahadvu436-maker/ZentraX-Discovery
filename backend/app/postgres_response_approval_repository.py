@@ -207,3 +207,42 @@ class PostgresResponseApprovalRepository:
             "production_mutations_enabled": False,
             "notice": "Approval records authorize no execution in this release; a separate sandbox-tested action service is required.",
         }
+
+
+    def list_requests(
+        self, *, tenant_id: str, status: str | None = "pending", limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """List approval records for the authenticated tenant."""
+        tenant_id = self._tenant(tenant_id)
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        if status is not None and status not in {"pending", "approved", "rejected", "expired"}:
+            raise ValueError("status is invalid")
+        query = """SELECT id, incident_id, action_digest, requested_by, decided_by,
+                          status, preview, created_at, expires_at, decided_at
+                   FROM asi_response_approvals WHERE tenant_id=%s"""
+        params: list[Any] = [tenant_id]
+        if status is not None:
+            query += " AND status=%s"
+            params.append(status)
+        query += " ORDER BY created_at DESC, id DESC LIMIT %s"
+        params.append(limit)
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(query, tuple(params))
+                rows = cursor.fetchall()
+        return [{
+            "approval_id": str(row[0]),
+            "incident_id": row[1],
+            "action_digest": str(row[2]).strip(),
+            "requested_by": row[3],
+            "decided_by": row[4],
+            "status": row[5],
+            "preview": row[6] if isinstance(row[6], dict) else json.loads(row[6]),
+            "created_at": row[7].isoformat(),
+            "expires_at": row[8].isoformat(),
+            "decided_at": row[9].isoformat() if row[9] else None,
+            "execution_enabled": False,
+            "production_mutations_enabled": False,
+        } for row in rows]
