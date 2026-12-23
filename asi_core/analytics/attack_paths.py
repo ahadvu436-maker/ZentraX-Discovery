@@ -55,7 +55,7 @@ class AttackPathSimulator:
                             ref
                             for node_id in path
                             for ref in (
-                                (by_id[node_id].get("evidence_refs") or [])
+                                (by_id[node_id].get("evidence_refs") if isinstance(by_id[node_id].get("evidence_refs"), list) else [])
                                 + ([by_id[node_id].get("evidence_ref")] if isinstance(by_id[node_id].get("evidence_ref"), str) else [])
                             )
                             if isinstance(ref, str) and ref.strip()
