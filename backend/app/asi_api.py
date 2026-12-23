@@ -479,6 +479,7 @@ def chat(
                     {"agent": item["agent"], "summary": item["summary"], "findings": item["findings"][:20]}
                     for item in scan_analysis["results"]
                 ],
+                "specialist_errors": scan_analysis["specialist_errors"],
                 "limitations": scan_analysis["limitations"],
             }
         if os.getenv("ZENTRAX_ASI_KNOWLEDGE_ENABLED", "").lower() == "true":
@@ -554,6 +555,7 @@ def analyze(
     return {
         "status": "analysis_only",
         "results": [asdict(item) for item in outcome.results],
+        "specialist_errors": [asdict(item) for item in outcome.errors],
         "notice": "Analyses use only supplied evidence. No network scans, exploitation, remediation, or restore actions are performed.",
     }
 
@@ -621,6 +623,7 @@ def analyze_persisted_discovery_scan(
                 "paths": analysis["attack_path_analysis"]["paths"][:20],
                 "limitations": analysis["attack_path_analysis"]["limitations"],
             },
+            "specialist_errors": analysis["specialist_errors"],
             "specialists": [
                 {
                     "agent": item["agent"],
