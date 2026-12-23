@@ -55,3 +55,16 @@ def test_viewer_cannot_change_incident_case_status():
                 tenant_id=TENANT,
             )
     assert error.value.status_code == 403
+
+
+def test_case_status_change_requires_authenticated_oidc_actor():
+    request = SimpleNamespace(state=SimpleNamespace(asi_role="admin", asi_user_id=None))
+    with patch("backend.app.asi_api._enforce_rate_limit"):
+        with pytest.raises(HTTPException) as error:
+            update_incident_case_status(
+                str(uuid4()),
+                IncidentStatusRequest(status="resolved"),
+                request,
+                tenant_id=TENANT,
+            )
+    assert error.value.status_code == 403
