@@ -10,6 +10,7 @@ from backend.app.asi_api import (
     ResponseApprovalDecisionRequest,
     create_response_approval,
     decide_response_approval,
+    list_response_approvals,
 )
 
 
@@ -70,3 +71,15 @@ def test_independent_admin_can_record_decision_without_executing_action():
         decision="approved",
         actor_user_id=APPROVER,
     )
+
+
+def test_admin_can_list_pending_approval_queue():
+    request = SimpleNamespace(state=SimpleNamespace(asi_role="admin", asi_user_id=APPROVER))
+    with patch("backend.app.asi_api._enforce_rate_limit"), patch(
+        "backend.app.postgres_response_approval_repository.PostgresResponseApprovalRepository.list_requests",
+        return_value=[{"approval_id": "approval-1", "status": "pending", "execution_enabled": False}],
+    ) as list_requests:
+        result = list_response_approvals(request, status="pending", limit=20, tenant_id=TENANT)
+    assert result["count"] == 1
+    assert result["approvals"][0]["status"] == "pending"
+    list_requests.assert_called_once_with(tenant_id=TENANT, status="pending", limit=20)
