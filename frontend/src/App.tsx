@@ -13,6 +13,22 @@ type Section = "overview" | "assistant" | "infrastructure" | "exposure" | "histo
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type AnalysisKind = "risks" | "dependencies" | "backup";
 type AnalysisResult = { kind: AnalysisKind; data: Record<string, unknown> };
+type ResponseApproval = {
+  approval_id: string;
+  incident_id: string;
+  requested_by: string;
+  status: "pending" | "approved" | "rejected" | "expired";
+  expires_at: string;
+  preview: {
+    steps: Array<{
+      label: string;
+      target_id: string;
+      reason: string;
+      requires_human_approval: boolean;
+    }>;
+  };
+};
+
 type IncidentCase = {
   case_id: string;
   scope_id: string;
@@ -125,6 +141,8 @@ export default function App() {
   const [assistantResult, setAssistantResult] = useState<ASIScanAnalysis | null>(null);
   const [incidentCases, setIncidentCases] = useState<IncidentCase[]>([]);
   const [incidentLoading, setIncidentLoading] = useState(false);
+  const [approvalRequests, setApprovalRequests] = useState<ResponseApproval[]>([]);
+  const [approvalLoading, setApprovalLoading] = useState(false);
 
   const activeScan = scans.find((scan) => scan.scan_id === scanId);
   const page = sectionCopy[section];
@@ -324,6 +342,35 @@ export default function App() {
     } catch (error) {
       setNotice({ kind: "error", message: error instanceof Error ? error.message : "Incident correlation failed." });
     } finally { setIncidentLoading(false); }
+  }
+
+  async function loadApprovalQueue() {
+    if (!connected) return;
+    setApprovalLoading(true);
+    try {
+      const result = await request<{ approvals: ResponseApproval[] }>(
+        "/api/v1/asi/response/approvals?status=pending&limit=100", apiKey, {}, apiBase
+      );
+      setApprovalRequests(result.approvals ?? []);
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Approval queue retrieval failed. An OIDC admin session is required." });
+    } finally { setApprovalLoading(false); }
+  }
+
+  async function decideApproval(approvalId: string, decision: "approved" | "rejected") {
+    setApprovalLoading(true);
+    try {
+      await request(
+        `/api/v1/asi/response/approvals/${encodeURIComponent(approvalId)}/decision`,
+        apiKey,
+        { method: "POST", body: JSON.stringify({ decision }) },
+        apiBase
+      );
+      await loadApprovalQueue();
+      setNotice({ kind: "success", message: `Approval request ${decision}. No infrastructure action was executed.` });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Approval decision failed." });
+    } finally { setApprovalLoading(false); }
   }
 
   async function exportReport(format: "csv" | "pdf") {
@@ -539,6 +586,29 @@ export default function App() {
                 </div>)}
               </div> : <EmptyState title="No incident cases loaded" text="Refresh cases or correlate recent telemetry to review evidence-backed investigation hypotheses." />}
             <p className="table-footnote">Correlations are hypotheses, not proof of compromise or causality. Production containment and recovery remain approval-gated and disabled in this release.</p>
+          </section>}
+          {section === "assistant" && <section className="panel assistant-panel">
+            <PanelHeader
+              title="Response approval queue"
+              subtitle="Independent OIDC-admin review of exact-target response previews. Approval does not execute the proposed action."
+              action={<button className="secondary-button" onClick={() => void loadApprovalQueue()} disabled={!connected || approvalLoading}>{approvalLoading ? "Loading…" : "Load pending approvals"}</button>}
+            />
+            {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with enterprise SSO to review response approvals." /> :
+              approvalRequests.length ? <div className="assistant-history">
+                {approvalRequests.map((item) => <div className="assistant-history-event" key={item.approval_id}>
+                  <span className="severity-label severity-medium">PENDING</span>
+                  <div>
+                    <b>{item.incident_id}</b>
+                    <p>Requested by {item.requested_by} · Expires {formatDate(item.expires_at)}</p>
+                    {item.preview.steps.map((step, index) => <small key={index}>{step.label}: {step.target_id} — {step.reason}</small>)}
+                    <div className="heading-actions">
+                      <button className="secondary-button" onClick={() => void decideApproval(item.approval_id, "rejected")} disabled={approvalLoading}>Reject</button>
+                      <button className="primary-button" onClick={() => void decideApproval(item.approval_id, "approved")} disabled={approvalLoading}>Approve</button>
+                    </div>
+                  </div>
+                </div>)}
+              </div> : <EmptyState title="No pending approvals loaded" text="Load the queue to review tenant-scoped response approval requests. This requires an OIDC admin session." />}
+            <p className="table-footnote">The requester cannot approve their own request. Every decision is audited. Approval records are not execution tokens; production actions remain disabled.</p>
           </section>}
           {section === "risk" && <AnalysisPanel kind="risks" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Risk assessment" description="Deterministic assessment based on the evidence currently available." onRun={() => void loadAnalysis("risks")} findings={findings} />}
           {section === "dependencies" && <AnalysisPanel kind="dependencies" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Dependency analysis" description="Relationships and graph checks derived from the selected scan." onRun={() => void loadAnalysis("dependencies")} />}
