@@ -91,7 +91,11 @@ class PostgresResponseApprovalRepository:
             actions=actions,
             evidence_refs=preview["evidence_refs"],
         )
-        if verified["action_digest"] != digest or verified["steps"] != steps:
+        if (
+            verified["action_digest"] != digest
+            or verified["steps"] != steps
+            or verified["evidence_refs"] != preview["evidence_refs"]
+        ):
             raise ValueError("response preview digest or step content does not match its canonical payload")
         encoded = json.dumps(preview, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > 50000:
