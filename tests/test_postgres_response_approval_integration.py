@@ -7,6 +7,7 @@ import pytest
 
 from backend.app.postgres_response_approval_repository import PostgresResponseApprovalRepository
 from backend.app.postgres_audit_chain import PostgresAuditChainRepository
+from asi_core.governance.response_preview import build_response_preview
 
 
 TENANT_A = "11111111-1111-4111-8111-111111111111"
@@ -33,26 +34,18 @@ def _seed_users():
         )
 
 
-def _preview():
-    return {
-        "status": "preview_only",
-        "tenant_id": TENANT_A,
-        "incident_id": "ci-approval-incident",
-        "requested_by": REQUESTER,
-        "action_digest": "a" * 64,
-        "evidence_refs": ["ci:evidence:1"],
-        "steps": [{
-            "step": 1,
+def _preview(incident_id="ci-approval-incident", target_id="ci-instance-1"):
+    return build_response_preview(
+        tenant_id=TENANT_A,
+        incident_id=incident_id,
+        requested_by=REQUESTER,
+        actions=[{
             "action": "isolate_compute",
-            "target_id": "ci-instance-1",
+            "target_id": target_id,
             "reason": "CI fixture only.",
-            "read_only": False,
-            "requires_human_approval": True,
-            "execution_enabled": False,
         }],
-        "execution_enabled": False,
-        "production_mutations_enabled": False,
-    }
+        evidence_refs=["ci:evidence:1"],
+    )
 
 
 def test_response_approval_requires_independent_tenant_bound_decision_and_audit():
@@ -119,9 +112,10 @@ def test_response_approval_table_forces_row_level_security():
 def test_expired_response_approval_cannot_be_approved():
     _seed_users()
     repository = PostgresResponseApprovalRepository()
-    preview = _preview()
-    preview["incident_id"] = "ci-expired-approval-incident"
-    preview["action_digest"] = "b" * 64
+    preview = _preview(
+        incident_id="ci-expired-approval-incident",
+        target_id="ci-instance-expired",
+    )
     created = repository.create_request(
         tenant_id=TENANT_A,
         incident_id="ci-expired-approval-incident",
