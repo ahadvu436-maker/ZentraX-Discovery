@@ -105,3 +105,68 @@ def test_persist_rejects_invalid_or_untrusted_incident_report(mutate):
     repository = PostgresIncidentRepository(connect_factory=lambda _: Connection(Cursor()))
     with pytest.raises(ValueError):
         repository.persist_correlation(tenant_id=TENANT, report=value)
+
+
+
+class LifecycleCursor:
+    def __init__(self, current="open"):
+        self.current = current
+        self.row = None
+        self.updated_id = uuid4()
+        self.statements = []
+    def execute(self, sql, params=None):
+        self.statements.append((sql, params))
+        if "SELECT status FROM asi_incident_cases" in sql:
+            self.row = (self.current,)
+        elif "UPDATE asi_incident_cases" in sql:
+            self.row = (
+                self.updated_id, "a" * 64, "123456789012", "high", params[0], 1,
+                datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc),
+                datetime(2026, 12, 23, 10, 5, tzinfo=timezone.utc),
+                datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc),
+                datetime(2026, 12, 23, 10, 5, tzinfo=timezone.utc),
+            )
+    def fetchone(self):
+        return self.row
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+
+
+def test_case_status_transition_is_locked_and_audited():
+    cursor = LifecycleCursor(current="open")
+    repository = PostgresIncidentRepository(connect_factory=lambda _: Connection(cursor))
+    with patch("backend.app.postgres_incident_repository.append_audit_event") as audit:
+        result = repository.update_case_status(
+            tenant_id=TENANT, case_id=str(uuid4()), status="investigating",
+        )
+    assert result["status"] == "investigating"
+    assert "FOR UPDATE" in next(sql for sql, _ in cursor.statements if "SELECT status FROM" in sql)
+    audit.assert_called_once()
+    assert audit.call_args.kwargs["event_data"] == {
+        "previous_status": "open", "new_status": "investigating"
+    }
+
+
+def test_case_status_transition_rejects_invalid_state_change():
+    cursor = LifecycleCursor(current="resolved")
+    repository = PostgresIncidentRepository(connect_factory=lambda _: Connection(cursor))
+    with pytest.raises(ValueError, match="transition from resolved"):
+        repository.update_case_status(
+            tenant_id=TENANT, case_id=str(uuid4()), status="false_positive",
+        )
+
+
+def test_case_status_update_is_tenant_scoped_not_found():
+    class MissingCursor(LifecycleCursor):
+        def execute(self, sql, params=None):
+            self.statements.append((sql, params))
+            if "SELECT status FROM asi_incident_cases" in sql:
+                self.row = None
+    cursor = MissingCursor()
+    repository = PostgresIncidentRepository(connect_factory=lambda _: Connection(cursor))
+    with pytest.raises(LookupError, match="not found"):
+        repository.update_case_status(
+            tenant_id=TENANT, case_id=str(uuid4()), status="investigating",
+        )
