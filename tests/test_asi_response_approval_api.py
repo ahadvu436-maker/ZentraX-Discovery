@@ -44,6 +44,7 @@ def test_admin_can_create_preview_bound_approval_request():
             "target_id": "i-123",
             "reason": "Contain suspected compromise.",
         }],
+        evidence_refs=["finding-123"],
     )
     with patch("backend.app.asi_api._enforce_rate_limit"), patch(
         "backend.app.postgres_response_approval_repository.PostgresResponseApprovalRepository.create_request",
