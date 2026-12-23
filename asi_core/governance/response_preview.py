@@ -45,6 +45,23 @@ ACTION_CATALOG: dict[str, dict[str, Any]] = {
 }
 
 
+def response_preview_digest(
+    *, tenant_id: str, incident_id: str, requested_by: str,
+    actions: list[dict[str, str]], evidence_refs: list[str] | None = None,
+) -> str:
+    """Recompute the canonical digest for an exact preview payload."""
+    canonical = {
+        "tenant_id": tenant_id,
+        "incident_id": incident_id,
+        "requested_by": requested_by,
+        "actions": actions,
+        "evidence_refs": sorted(set(evidence_refs or [])),
+    }
+    return sha256(
+        json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    ).hexdigest()
+
+
 class ResponsePreviewError(ValueError):
     """Raised when a response preview is malformed or outside the allow-list."""
 
@@ -95,16 +112,13 @@ def build_response_preview(
         seen.add(key)
         normalized.append({"action": action, "target_id": target_id, "reason": reason})
 
-    canonical = {
-        "tenant_id": tenant_id,
-        "incident_id": incident_id,
-        "requested_by": requested_by,
-        "actions": normalized,
-        "evidence_refs": sorted(set(refs)),
-    }
-    digest = sha256(
-        json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
-    ).hexdigest()
+    digest = response_preview_digest(
+        tenant_id=tenant_id,
+        incident_id=incident_id,
+        requested_by=requested_by,
+        actions=normalized,
+        evidence_refs=refs,
+    )
 
     steps = []
     for index, item in enumerate(normalized, start=1):
