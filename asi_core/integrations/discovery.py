@@ -11,6 +11,7 @@ import json
 from asi_core.integrations.history import compare_scans
 from asi_core.agents.defaults import build_default_registry
 from asi_core.orchestration.workflow import AnalysisWorkflow
+from asi_core.analytics.attack_paths import AttackPathSimulator
 
 
 def _observed(asset: dict[str, Any]) -> dict[str, Any]:
@@ -50,6 +51,7 @@ def build_scan_tasks(scan: dict[str, Any], previous_scan: dict[str, Any] | None 
             "region": item.get("region"),
             "criticality": observed.get("criticality"),
             "owner": observed.get("owner") or observed.get("owner_tag"),
+            "evidence_ref": evidence_source if isinstance(evidence_source, str) else None,
         })
 
         # Only explicit provider-collected exposure evidence is passed to this agent.
@@ -135,8 +137,32 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
     historical = compare_scans(scan, previous_scan)
     workflow = AnalysisWorkflow(build_default_registry())
     outcome = workflow.run(str(tenant_id or scan.get("tenant_id") or "tenant-context"), tasks)
+    authorized_exposed_assets = {
+        item.get("asset_id")
+        for item in tasks["exposure"]["observations"]
+        if item.get("in_authorized_scope") is True
+        and str(item.get("exposure_type", "")).lower()
+        in {"public_admin", "public_storage", "unrestricted_management", "public_ingress"}
+    }
+    graph_nodes = [
+        {
+            "id": item["id"],
+            "internet_exposed": item["id"] in authorized_exposed_assets,
+            "critical_asset": str(item.get("criticality") or "").lower() == "critical",
+            "evidence_ref": item.get("evidence_ref"),
+        }
+        for item in tasks["infrastructure"]["assets"]
+        if item.get("id")
+    ]
+    graph_edges = [
+        {"source": edge["source_asset_id"], "target": edge["target_asset_id"]}
+        for edge in tasks["dependency"]["edges"]
+        if edge.get("source_asset_id") and edge.get("target_asset_id")
+    ]
+    attack_paths = AttackPathSimulator().simulate(nodes=graph_nodes, edges=graph_edges).as_dict()
     return {
         "status": "analysis_only",
+        "attack_path_analysis": attack_paths,
         "scan_id": scan["scan_id"],
         "scan_status": scan.get("status"),
         "historical_comparison": historical,
