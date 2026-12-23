@@ -147,6 +147,7 @@ export default function App() {
   const [approvalAction, setApprovalAction] = useState<"isolate_compute" | "revoke_session" | "rotate_credential" | "failover_service" | "restore_backup">("isolate_compute");
   const [approvalTargetId, setApprovalTargetId] = useState("");
   const [approvalReason, setApprovalReason] = useState("");
+  const [approvalEvidenceRefs, setApprovalEvidenceRefs] = useState("");
 
   const activeScan = scans.find((scan) => scan.scan_id === scanId);
   const page = sectionCopy[section];
@@ -365,7 +366,7 @@ export default function App() {
               target_id: approvalTargetId.trim(),
               reason: approvalReason.trim()
             }],
-            evidence_refs: [],
+            evidence_refs: approvalEvidenceRefs.split(",").map((item) => item.trim()).filter(Boolean),
             expires_in_seconds: 900
           })
         },
@@ -373,6 +374,7 @@ export default function App() {
       );
       setApprovalTargetId("");
       setApprovalReason("");
+      setApprovalEvidenceRefs("");
       await loadApprovalQueue();
       setNotice({ kind: "success", message: "Non-executable response preview submitted for independent approval." });
     } catch (error) {
@@ -645,7 +647,9 @@ export default function App() {
                 <input id="approval-target" value={approvalTargetId} onChange={(event) => setApprovalTargetId(event.target.value)} maxLength={200} required placeholder="Exact resource / session reference" />
                 <label htmlFor="approval-reason">Evidence-based reason</label>
                 <textarea id="approval-reason" value={approvalReason} onChange={(event) => setApprovalReason(event.target.value)} maxLength={500} required rows={2} placeholder="Explain why this defensive action is proposed" />
-                <button className="primary-button" type="submit" disabled={approvalLoading || !!apiKey.trim() || !approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim()}>{approvalLoading ? "Submitting…" : "Create preview & request approval"}</button>
+                <label htmlFor="approval-evidence-refs">Evidence references (comma-separated)</label>
+                <input id="approval-evidence-refs" value={approvalEvidenceRefs} onChange={(event) => setApprovalEvidenceRefs(event.target.value)} maxLength={4000} required placeholder="finding-id, telemetry-ref, backup-evidence-id" />
+                <button className="primary-button" type="submit" disabled={approvalLoading || !!apiKey.trim() || !approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim() || !approvalEvidenceRefs.trim()}>{approvalLoading ? "Submitting…" : "Create preview & request approval"}</button>
               </form>
               <p className="table-footnote">Requires an OIDC admin session with no tenant API key selected. This creates a preview and approval record only; it does not run the action.</p>
               {approvalRequests.length ? <div className="assistant-history">
