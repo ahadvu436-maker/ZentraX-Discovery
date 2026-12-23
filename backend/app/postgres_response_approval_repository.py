@@ -7,6 +7,7 @@ from typing import Any, Callable
 from uuid import UUID
 
 from backend.app.postgres_audit_chain import append_audit_event
+from asi_core.governance.response_preview import build_response_preview
 
 
 class ResponseApprovalStoreError(RuntimeError):
@@ -69,6 +70,29 @@ class PostgresResponseApprovalRepository:
         digest = preview.get("action_digest")
         if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
             raise ValueError("preview action_digest must be a lowercase SHA-256 hex digest")
+        steps = preview.get("steps")
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 10:
+            raise ValueError("response preview steps are invalid")
+        actions = [
+            {
+                "action": step.get("action"),
+                "target_id": step.get("target_id"),
+                "reason": step.get("reason"),
+            }
+            for step in steps
+            if isinstance(step, dict)
+        ]
+        if len(actions) != len(steps):
+            raise ValueError("response preview step schema is invalid")
+        verified = build_response_preview(
+            tenant_id=tenant_id,
+            incident_id=incident_id,
+            requested_by=requested_by,
+            actions=actions,
+            evidence_refs=preview["evidence_refs"],
+        )
+        if verified["action_digest"] != digest or verified["steps"] != steps:
+            raise ValueError("response preview digest or step content does not match its canonical payload")
         encoded = json.dumps(preview, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > 50000:
             raise ValueError("response preview exceeds the configured size limit")
