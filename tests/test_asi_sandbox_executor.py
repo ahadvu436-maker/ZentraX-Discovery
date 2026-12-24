@@ -152,8 +152,14 @@ def test_idempotency_returns_prior_record_and_rejects_key_reuse():
         actions=[{"action": "isolate_compute", "target_id": "sandbox-vm-2", "reason": "Different drill."}],
         evidence_refs=["evidence-2"],
     )
+    other_approval = dict(
+        approval,
+        incident_id=other_preview["incident_id"],
+        action_digest=other_preview["action_digest"],
+        preview=other_preview,
+    )
     with pytest.raises(SandboxExecutionError, match="different action digest"):
-        _execute(executor, other_preview, approval)
+        _execute(executor, other_preview, other_approval)
 
 
 def test_failed_post_action_verification_triggers_rollback():
