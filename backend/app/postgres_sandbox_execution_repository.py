@@ -199,8 +199,9 @@ class PostgresSandboxExecutionRepository:
                             action="asi.sandbox_execution_reconciliation_required",
                             resource_type="asi_sandbox_execution",
                             resource_id=execution_id, authorization_reference=None,
-                            event_data={"reason": "worker_lease_expired_no_automatic_replay"},
-                            actor_user_id=worker_id,
+                            event_data={"reason": "worker_lease_expired_no_automatic_replay",
+                                        "worker_id": worker_id},
+                            actor_user_id=None,
                         )
                     return None
                 result = self._row(row)
@@ -210,7 +211,7 @@ class PostgresSandboxExecutionRepository:
                     resource_type="asi_sandbox_execution",
                     resource_id=execution_id, authorization_reference=None,
                     event_data={"worker_id": worker_id},
-                    actor_user_id=worker_id,
+                    actor_user_id=None,
                 )
         return result
 
@@ -254,7 +255,8 @@ class PostgresSandboxExecutionRepository:
                     action="asi.sandbox_execution_finished",
                     resource_type="asi_sandbox_execution",
                     resource_id=execution_id, authorization_reference=None,
-                    event_data={"status": status, "error_code": error_code},
-                    actor_user_id=worker_id,
+                    event_data={"status": status, "error_code": error_code,
+                                "worker_id": worker_id},
+                    actor_user_id=None,
                 )
         return record
