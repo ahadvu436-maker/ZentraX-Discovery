@@ -89,13 +89,13 @@ def test_execution_reserve_claim_finish_and_idempotency_are_durable_and_tenant_s
     assert repository.claim(
         tenant_id=TENANT_B,
         execution_id=reserved["execution_id"],
-        worker_id="wrong-tenant-worker",
+        worker_id="ffffffff-ffff-4fff-8fff-ffffffffffff",
     ) is None
 
     claimed = repository.claim(
         tenant_id=TENANT_A,
         execution_id=reserved["execution_id"],
-        worker_id="sandbox-worker-ci",
+        worker_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
         lease_seconds=30,
     )
     assert claimed is not None
@@ -104,7 +104,7 @@ def test_execution_reserve_claim_finish_and_idempotency_are_durable_and_tenant_s
     finished = repository.finish(
         tenant_id=TENANT_A,
         execution_id=reserved["execution_id"],
-        worker_id="sandbox-worker-ci",
+        worker_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
         status="succeeded",
         result={"verified": True, "environment": "isolated-ci-sandbox"},
     )
@@ -129,7 +129,7 @@ def test_expired_worker_lease_requires_reconciliation_and_is_not_replayed():
     claimed = repository.claim(
         tenant_id=TENANT_A,
         execution_id=reserved["execution_id"],
-        worker_id="sandbox-worker-expiring",
+        worker_id="dddddddd-dddd-4ddd-8ddd-dddddddddddd",
         lease_seconds=10,
     )
     assert claimed is not None
@@ -145,7 +145,7 @@ def test_expired_worker_lease_requires_reconciliation_and_is_not_replayed():
     assert repository.claim(
         tenant_id=TENANT_A,
         execution_id=reserved["execution_id"],
-        worker_id="sandbox-worker-replacement",
+        worker_id="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
         lease_seconds=30,
     ) is None
 
