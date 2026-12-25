@@ -1,6 +1,5 @@
 """Real PostgreSQL integration tests for exact-preview response approvals."""
 import os
-from uuid import UUID
 
 import psycopg
 import pytest
