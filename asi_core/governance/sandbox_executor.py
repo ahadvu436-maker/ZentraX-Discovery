@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
-import json
 import threading
 from typing import Any, Callable, Protocol
 
@@ -26,10 +25,14 @@ class SandboxActionAdapter(Protocol):
     is_sandbox: bool
     environment_id: str
 
-    def snapshot(self, *, action: str, target_id: str) -> Any: ...
-    def apply(self, *, action: str, target_id: str, idempotency_key: str) -> Any: ...
-    def verify(self, *, action: str, target_id: str, applied: Any) -> bool: ...
-    def rollback(self, *, action: str, target_id: str, snapshot: Any) -> bool: ...
+    def snapshot(self, *, action: str, target_id: str) -> Any:
+        raise NotImplementedError
+    def apply(self, *, action: str, target_id: str, idempotency_key: str) -> Any:
+        raise NotImplementedError
+    def verify(self, *, action: str, target_id: str, applied: Any) -> bool:
+        raise NotImplementedError
+    def rollback(self, *, action: str, target_id: str, snapshot: Any) -> bool:
+        raise NotImplementedError
 
 
 @dataclass(frozen=True)
