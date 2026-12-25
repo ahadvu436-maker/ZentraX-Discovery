@@ -86,12 +86,11 @@ def test_execution_reserve_claim_finish_and_idempotency_are_durable_and_tenant_s
     assert repeated["created"] is False
     assert repeated["execution_id"] == reserved["execution_id"]
 
-    with pytest.raises(LookupError):
-        repository.claim(
-            tenant_id=TENANT_B,
-            execution_id=reserved["execution_id"],
-            worker_id="wrong-tenant-worker",
-        )
+    assert repository.claim(
+        tenant_id=TENANT_B,
+        execution_id=reserved["execution_id"],
+        worker_id="wrong-tenant-worker",
+    ) is None
 
     claimed = repository.claim(
         tenant_id=TENANT_A,
