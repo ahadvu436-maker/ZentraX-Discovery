@@ -20,8 +20,12 @@ def test_execution_input_hashes_are_one_way_and_bounded():
 def test_tenant_and_digest_validation_fail_closed():
     with pytest.raises(ValueError, match="tenant_id"):
         PostgresSandboxExecutionRepository._tenant("not-a-uuid")
+
+    # reserve() is an instance method. Invalid digest validation happens
+    # before any database connection is opened, so this test needs no DB.
+    repository = PostgresSandboxExecutionRepository(dsn="postgresql://unused")
     with pytest.raises(ValueError, match="digest"):
-        PostgresSandboxExecutionRepository.reserve(
+        repository.reserve(
             tenant_id="00000000-0000-0000-0000-000000000001",
             approval_id="00000000-0000-0000-0000-000000000002",
             incident_id="incident", action_digest="x" * 64,
