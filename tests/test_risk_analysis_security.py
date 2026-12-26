@@ -1,4 +1,29 @@
+import pytest
+
 from risk_analysis.engine import analyze_risks
+
+
+@pytest.mark.parametrize(
+    ("storage_encrypted", "expected_finding"),
+    [(True, False), (False, True), (None, False)],
+)
+def test_risk_analysis_uses_rds_storage_encryption_evidence(
+    storage_encrypted, expected_finding
+):
+    result = analyze_risks([{
+        "id": "rds-prod",
+        "asset_type": "database_instance",
+        "provider": "aws",
+        "metadata": {"storage_encrypted": storage_encrypted},
+    }])
+
+    findings = [
+        item for item in result["findings"]
+        if item["code"] == "UNENCRYPTED_ASSET"
+    ]
+    assert bool(findings) is expected_finding
+    if expected_finding:
+        assert findings[0]["evidence"] == {"storage_encrypted": False}
 
 
 def test_public_ipv4_ingress_on_admin_port_is_critical():

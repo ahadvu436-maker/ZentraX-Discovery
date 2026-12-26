@@ -64,6 +64,18 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
                     "evidence_source": "ci.fixture",
                 },
                 {
+                    "resource_id": "arn:aws:rds:us-east-1:123456789012:db:unencrypted-db",
+                    "asset_type": "database_instance",
+                    "name": "unencrypted-db",
+                    "region": "us-east-1",
+                    "observed": {
+                        "status": "available",
+                        "storage_encrypted": False,
+                        "publicly_accessible": False,
+                    },
+                    "evidence_source": "ci.fixture",
+                },
+                {
                     "resource_id": "backup-001",
                     "asset_type": "backup_configuration",
                     "name": "backup-vault",
@@ -87,7 +99,7 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
         report = repository.get_scan(tenant_id=tenant_id, scan_id=scan_id)
         assert report is not None
         assert report["summary"] == {
-            "asset_count": 4, "dependency_count": 3, "finding_count": 5
+            "asset_count": 5, "dependency_count": 3, "finding_count": 6
         }
         assert report["status"] == "succeeded"
         assert {edge["relation"] for edge in report["dependencies"]} == {"network"}
@@ -96,6 +108,16 @@ def test_cloud_scan_persists_and_retrieves_all_service_outputs(monkeypatch):
         assert "BACKUP_ENCRYPTION_NOT_EVIDENCED" in codes
         assert "UNENCRYPTED_ASSET" in codes
         assert "BACKUP_RECOVERY_POINT_UNHEALTHY" in codes
+        rds_asset_id = next(
+            asset["id"] for asset in report["assets"]
+            if asset["resource_id"].endswith(":unencrypted-db")
+        )
+        rds_encryption_finding = next(
+            finding for finding in report["findings"]
+            if finding["code"] == "UNENCRYPTED_ASSET"
+            and finding["asset_id"] == rds_asset_id
+        )
+        assert rds_encryption_finding["evidence"] == {"storage_encrypted": False}
 
         assert report["dependency_analysis"]["edges"]
         assert any(edge["source"] == "i-001" and edge["target"] == "subnet-001"
