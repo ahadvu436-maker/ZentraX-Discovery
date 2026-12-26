@@ -68,6 +68,28 @@ function severityClass(value: string) {
     normalized === "medium" ? "severity-medium" : "severity-low";
 }
 
+function ssoLoginUrl(apiBase: string, currentOrigin: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(apiBase.trim() || currentOrigin, currentOrigin);
+  } catch {
+    return null;
+  }
+  const localHttpHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+  if (
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && localHttpHosts.has(url.hostname))) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    return null;
+  }
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/auth/oidc/login`;
+  return url.toString();
+}
+
 export default function App() {
   const [section, setSection] = useState<Section>("overview");
   const [apiKey, setApiKey] = useState("");
@@ -160,8 +182,15 @@ export default function App() {
   }
 
   function startSso() {
-    const base = apiBase.replace(/\/$/, "");
-    window.location.assign(`${base}/auth/oidc/login`);
+    const loginUrl = ssoLoginUrl(apiBase, window.location.origin);
+    if (!loginUrl) {
+      setNotice({
+        kind: "error",
+        message: "Enter a valid HTTPS API base URL. HTTP is allowed for localhost development.",
+      });
+      return;
+    }
+    window.location.assign(loginUrl);
   }
 
   async function refresh() {
