@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from connectors.aws.collector import AwsDiscoveryCollector, AwsScope
+from risk_analysis.engine import analyze_risks
 
 
 ACCOUNT = "123456789012"
@@ -166,6 +167,14 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     assert by_type["compute_instance"]["name"] == "demo-web"
     assert by_type["compute_instance"]["observed"]["security_group_ids"] == ["sg-demo"]
     assert by_type["database_instance"]["observed"]["storage_encrypted"] is True
+    risk_analysis = analyze_risks([{
+        "id": by_type["database_instance"]["resource_id"],
+        "type": by_type["database_instance"]["asset_type"],
+        "provider": by_type["database_instance"]["provider"],
+        "metadata": by_type["database_instance"]["observed"],
+    }])
+    assert not any(item["code"] == "UNENCRYPTED_ASSET"
+                   for item in risk_analysis["findings"])
     assert by_type["storage_bucket"]["resource_id"] == "arn:aws:s3:::demo-bucket"
     assert by_type["storage_bucket"]["region"] == "us-east-1"
     assert by_type["storage_bucket"]["observed"]["publicly_accessible"] is True
