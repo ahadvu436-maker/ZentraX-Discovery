@@ -85,10 +85,14 @@ def analyze_risks(assets: Iterable[dict[str, Any]], dependency_map: dict[str, An
                     "A security rule permits ingress from the entire IPv4 or IPv6 internet."
                 ),
             })
-        encryption_field = (
-            "encrypted" if "encrypted" in metadata else "storage_encrypted"
+        encryption_field = next(
+            (
+                field for field in ("storage_encrypted", "encrypted")
+                if metadata.get(field) is False
+            ),
+            None,
         )
-        if metadata.get(encryption_field) is False:
+        if encryption_field is not None:
             findings.append({
                 "asset_id": asset_id,
                 "severity": "high",

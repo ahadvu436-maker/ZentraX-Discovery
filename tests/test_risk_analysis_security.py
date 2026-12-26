@@ -110,3 +110,27 @@ def test_rds_unknown_storage_encryption_does_not_create_finding():
     }])
 
     assert not any(item["code"] == "UNENCRYPTED_ASSET" for item in result["findings"])
+
+
+def test_missing_rds_storage_encryption_does_not_create_finding():
+    result = analyze_risks([{
+        "id": "db-missing-encryption",
+        "provider": "aws",
+        "type": "database_instance",
+        "metadata": {},
+    }])
+
+    assert not any(item["code"] == "UNENCRYPTED_ASSET" for item in result["findings"])
+
+
+def test_explicit_rds_storage_encryption_false_is_not_masked_by_unknown_encrypted():
+    result = analyze_risks([{
+        "id": "db-explicit-storage-encryption",
+        "provider": "aws",
+        "type": "database_instance",
+        "metadata": {"encrypted": None, "storage_encrypted": False},
+    }])
+
+    finding = next(item for item in result["findings"]
+                   if item["code"] == "UNENCRYPTED_ASSET")
+    assert finding["evidence"] == {"storage_encrypted": False}
