@@ -13,8 +13,55 @@ type Section = "overview" | "assistant" | "infrastructure" | "exposure" | "histo
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type AnalysisKind = "risks" | "dependencies" | "backup";
 type AnalysisResult = { kind: AnalysisKind; data: Record<string, unknown> };
+type ResponseApproval = {
+  approval_id: string;
+  incident_id: string;
+  requested_by: string;
+  status: "pending" | "approved" | "rejected" | "expired";
+  expires_at: string;
+  preview: {
+    steps: Array<{
+      label: string;
+      target_id: string;
+      reason: string;
+      preconditions: string[];
+      blast_radius: string;
+      rollback_plan: string;
+      post_action_verification: string;
+      requires_human_approval: boolean;
+    }>;
+  };
+};
+
+type IncidentCase = {
+  case_id: string;
+  scope_id: string;
+  severity: string;
+  status: "open" | "investigating" | "resolved" | "false_positive";
+  signal_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  report: { evidence_refs?: string[]; signal_ids?: string[] };
+};
+
 type ASIScanAnalysis = {
   status: string;
+  analysis_completeness: "complete" | "partial";
+  specialist_errors: Array<{ agent: string; code: string }>;
+  attack_path_analysis: {
+    status: string;
+    paths: Array<{
+      entry_node: string;
+      critical_asset: string;
+      node_path: string[];
+      hop_count: number;
+      evidence_refs: string[];
+      explanation: string;
+      confidence: string;
+      status: string;
+    }>;
+    limitations: string[];
+  };
   scan_id: string;
   scan_status: string;
   question: string;
@@ -96,6 +143,15 @@ export default function App() {
   const [chatLoading, setChatLoading] = useState(false);
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [assistantResult, setAssistantResult] = useState<ASIScanAnalysis | null>(null);
+  const [incidentCases, setIncidentCases] = useState<IncidentCase[]>([]);
+  const [incidentLoading, setIncidentLoading] = useState(false);
+  const [approvalRequests, setApprovalRequests] = useState<ResponseApproval[]>([]);
+  const [approvalLoading, setApprovalLoading] = useState(false);
+  const [approvalIncidentId, setApprovalIncidentId] = useState("");
+  const [approvalAction, setApprovalAction] = useState<"isolate_compute" | "revoke_session" | "rotate_credential" | "failover_service" | "restore_backup">("isolate_compute");
+  const [approvalTargetId, setApprovalTargetId] = useState("");
+  const [approvalReason, setApprovalReason] = useState("");
+  const [approvalEvidenceRefs, setApprovalEvidenceRefs] = useState("");
 
   const activeScan = scans.find((scan) => scan.scan_id === scanId);
   const page = sectionCopy[section];
@@ -151,6 +207,8 @@ export default function App() {
         if (!session.ok) throw new Error("No active SSO session. Sign in with SSO or enter a tenant API key.");
       }
       await loadScans(apiKey.trim(), apiBase);
+      setIncidentCases([]);
+      setApprovalRequests([]);
       setConnected(true);
       setNotice({ kind: "success", message: "Connected. Data is restricted to the authenticated tenant and assigned role." });
     } catch (error) {
@@ -264,6 +322,101 @@ export default function App() {
     } finally { setChatLoading(false); }
   }
 
+  async function loadIncidentCases() {
+    if (!connected) return;
+    setIncidentLoading(true);
+    try {
+      const result = await request<{ cases: IncidentCase[] }>(
+        "/api/v1/asi/incidents/cases?limit=100", apiKey, {}, apiBase
+      );
+      setIncidentCases(result.cases ?? []);
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Incident case retrieval failed." });
+    } finally { setIncidentLoading(false); }
+  }
+
+  async function correlateRecentIncidents() {
+    if (!connected) return;
+    setIncidentLoading(true);
+    try {
+      await request<{ persisted_cases: IncidentCase[] }>(
+        "/api/v1/asi/incidents/correlate?lookback_hours=24&limit=100",
+        apiKey,
+        { method: "POST" },
+        apiBase
+      );
+      const result = await request<{ cases: IncidentCase[] }>(
+        "/api/v1/asi/incidents/cases?limit=100", apiKey, {}, apiBase
+      );
+      setIncidentCases(result.cases ?? []);
+      setNotice({ kind: "success", message: "Recent authorized telemetry was correlated and incident cases were refreshed." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Incident correlation failed." });
+    } finally { setIncidentLoading(false); }
+  }
+
+  async function createResponseApproval(event: FormEvent) {
+    event.preventDefault();
+    if (!approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim()) return;
+    setApprovalLoading(true);
+    try {
+      await request(
+        "/api/v1/asi/response/approvals",
+        apiKey,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            incident_id: approvalIncidentId.trim(),
+            actions: [{
+              action: approvalAction,
+              target_id: approvalTargetId.trim(),
+              reason: approvalReason.trim()
+            }],
+            evidence_refs: approvalEvidenceRefs.split(",").map((item) => item.trim()).filter(Boolean),
+            expires_in_seconds: 900
+          })
+        },
+        apiBase
+      );
+      setApprovalTargetId("");
+      setApprovalReason("");
+      setApprovalEvidenceRefs("");
+      await loadApprovalQueue();
+      setNotice({ kind: "success", message: "Non-executable response preview submitted for independent approval." });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Could not submit response approval request." });
+    } finally { setApprovalLoading(false); }
+  }
+
+  async function loadApprovalQueue() {
+    if (!connected) return;
+    setApprovalLoading(true);
+    try {
+      const result = await request<{ approvals: ResponseApproval[] }>(
+        "/api/v1/asi/response/approvals?status=pending&limit=100", apiKey, {}, apiBase
+      );
+      setApprovalRequests(result.approvals ?? []);
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Approval queue retrieval failed. An OIDC admin session is required." });
+    } finally { setApprovalLoading(false); }
+  }
+
+  async function decideApproval(approvalId: string, decision: "approved" | "rejected") {
+    setApprovalLoading(true);
+    try {
+      await request(
+        `/api/v1/asi/response/approvals/${encodeURIComponent(approvalId)}/decision`,
+        apiKey,
+        { method: "POST", body: JSON.stringify({ decision }) },
+        apiBase
+      );
+      await loadApprovalQueue();
+      setNotice({ kind: "success", message: `Approval request ${decision}. No infrastructure action was executed.` });
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "Approval decision failed." });
+    } finally { setApprovalLoading(false); }
+  }
+
   async function exportReport(format: "csv" | "pdf") {
     try { await downloadReport(scanId, format, apiKey, apiBase); }
     catch (error) { setNotice({ kind: "error", message: error instanceof Error ? error.message : "Export failed." }); }
@@ -279,6 +432,8 @@ export default function App() {
     }
     setConnected(false); setApiKey(""); setScans([]); setScanId("");
     setAssets([]); setFindings([]); setAnalysis(null);
+    setIncidentCases([]); setApprovalRequests([]);
+    setApprovalIncidentId(""); setApprovalTargetId(""); setApprovalReason(""); setApprovalEvidenceRefs("");
     setNotice({ kind: "info", message: "Disconnected. Local credentials and scan data have been cleared from this page." });
   }
 
@@ -410,6 +565,36 @@ export default function App() {
                 <button className="primary-button" type="submit" disabled={assistantLoading || !assistantQuestion.trim()}>{assistantLoading ? "Analyzing scan…" : "Analyze selected scan"} <Sparkles size={15} /></button>
               </form>
               {assistantResult && <div className="assistant-results">
+                <div className="assistant-history">
+                  <div className="assistant-history-heading">
+                    <b>Analysis validation</b>
+                    <small>{assistantResult.analysis_completeness === "complete" ? "All registered specialists returned validated results" : "Partial analysis — specialist failure detected"}</small>
+                  </div>
+                  {assistantResult.specialist_errors.length > 0 && assistantResult.specialist_errors.map((item, index) =>
+                    <div className="assistant-history-event" key={item.agent + index}>
+                      <span className="severity-label severity-medium">PARTIAL</span>
+                      <div><b>{item.agent}</b><p>{item.code}</p><small>This specialist result was excluded; other validated results are retained.</small></div>
+                    </div>
+                  )}
+                </div>
+                <div className="assistant-history">
+                  <div className="assistant-history-heading">
+                    <b>Attack-path simulation</b>
+                    <small>{assistantResult.attack_path_analysis.paths.length} candidate path(s) · {assistantResult.attack_path_analysis.status}</small>
+                  </div>
+                  {assistantResult.attack_path_analysis.paths.length > 0 ? assistantResult.attack_path_analysis.paths.map((path, index) =>
+                    <div className="assistant-history-event" key={path.entry_node + path.critical_asset + index}>
+                      <span className="severity-label severity-high">SIMULATED</span>
+                      <div>
+                        <b>{path.entry_node} → {path.critical_asset}</b>
+                        <p>{path.node_path.join(" → ")}</p>
+                        <small>{path.hop_count} hop(s) · {path.confidence} · {path.status}</small>
+                        {path.evidence_refs.length > 0 && <small>Evidence: {path.evidence_refs.join(", ")}</small>}
+                      </div>
+                    </div>
+                  ) : <p className="assistant-no-findings">No path was found in the supplied authorized dependency graph. This does not prove that no attack path exists.</p>}
+                  {assistantResult.attack_path_analysis.limitations.map((item, index) => <small className="assistant-history-limit" key={index}>{item}</small>)}
+                </div>
                 {assistantResult.assistant_answer && <div className="assistant-model-answer"><b>ASI:One synthesis</b><p>{assistantResult.assistant_answer}</p><small>External model output · Verify important claims against the evidence below.</small></div>}
                 <div className="assistant-specialists">{assistantResult.results.map((item) => <details className="assistant-specialist" key={item.agent} open>
                   <summary><span>{item.agent}</span><small>{item.findings.length} findings</small></summary>
@@ -424,6 +609,80 @@ export default function App() {
                 <div className="assistant-limitations"><b>Analysis limitations</b><ul>{assistantResult.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
               </div>}
             </>}
+          </section>}
+          {section === "assistant" && <section className="panel assistant-panel">
+            <PanelHeader
+              title="Incident intelligence"
+              subtitle="Correlate persisted, tenant-authorized telemetry into investigation hypotheses. No response action is executed."
+              action={<div className="heading-actions">
+                <button className="secondary-button" onClick={() => void loadIncidentCases()} disabled={!connected || incidentLoading}>Refresh cases</button>
+                <button className="primary-button" onClick={() => void correlateRecentIncidents()} disabled={!connected || incidentLoading}>{incidentLoading ? "Correlating…" : "Correlate last 24 hours"}</button>
+              </div>}
+            />
+            {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with your tenant session to view incident cases." /> :
+              incidentCases.length ? <div className="assistant-history">
+                {incidentCases.map((item) => <div className="assistant-history-event" key={item.case_id}>
+                  <span className={`severity-label ${severityClass(item.severity)}`}>{item.severity}</span>
+                  <div>
+                    <b>{item.status.replaceAll("_", " ")} · {item.scope_id}</b>
+                    <p>{item.signal_count} correlated signal(s)</p>
+                    <small>{formatDate(item.first_seen_at)} – {formatDate(item.last_seen_at)}</small>
+                    {item.report.evidence_refs?.length ? <small>Evidence: {item.report.evidence_refs.join(", ")}</small> : null}
+                  </div>
+                </div>)}
+              </div> : <EmptyState title="No incident cases loaded" text="Refresh cases or correlate recent telemetry to review evidence-backed investigation hypotheses." />}
+            <p className="table-footnote">Correlations are hypotheses, not proof of compromise or causality. Production containment and recovery remain approval-gated and disabled in this release.</p>
+          </section>}
+          {section === "assistant" && <section className="panel assistant-panel">
+            <PanelHeader
+              title="Response approval queue"
+              subtitle="Independent OIDC-admin review of exact-target response previews. Approval does not execute the proposed action."
+              action={<button className="secondary-button" onClick={() => void loadApprovalQueue()} disabled={!connected || !!apiKey.trim() || approvalLoading}>{approvalLoading ? "Loading…" : "Load pending approvals"}</button>}
+            />
+            {!connected ? <EmptyState title="Connect the Discovery API" text="Connect with enterprise SSO to review response approvals." /> : <>
+              <form className="assistant-form" onSubmit={createResponseApproval}>
+                <label htmlFor="approval-incident-id">Incident / case reference</label>
+                <input id="approval-incident-id" value={approvalIncidentId} onChange={(event) => setApprovalIncidentId(event.target.value)} maxLength={128} required placeholder="Paste an incident or case ID" />
+                <label htmlFor="approval-action">Proposed defensive action</label>
+                <select id="approval-action" value={approvalAction} onChange={(event) => setApprovalAction(event.target.value as typeof approvalAction)}>
+                  <option value="isolate_compute">Isolate compute resource</option>
+                  <option value="revoke_session">Revoke identity session</option>
+                  <option value="rotate_credential">Rotate exposed credential</option>
+                  <option value="failover_service">Fail over service</option>
+                  <option value="restore_backup">Restore from verified backup</option>
+                </select>
+                <label htmlFor="approval-target">Exact target ID</label>
+                <input id="approval-target" value={approvalTargetId} onChange={(event) => setApprovalTargetId(event.target.value)} maxLength={200} required placeholder="Exact resource / session reference" />
+                <label htmlFor="approval-reason">Evidence-based reason</label>
+                <textarea id="approval-reason" value={approvalReason} onChange={(event) => setApprovalReason(event.target.value)} maxLength={500} required rows={2} placeholder="Explain why this defensive action is proposed" />
+                <label htmlFor="approval-evidence-refs">Evidence references (comma-separated)</label>
+                <input id="approval-evidence-refs" value={approvalEvidenceRefs} onChange={(event) => setApprovalEvidenceRefs(event.target.value)} maxLength={4000} required placeholder="finding-id, telemetry-ref, backup-evidence-id" />
+                <button className="primary-button" type="submit" disabled={approvalLoading || !!apiKey.trim() || !approvalIncidentId.trim() || !approvalTargetId.trim() || !approvalReason.trim() || !approvalEvidenceRefs.trim()}>{approvalLoading ? "Submitting…" : "Create preview & request approval"}</button>
+              </form>
+              <p className="table-footnote">Requires an OIDC admin session with no tenant API key selected. This creates a preview and approval record only; it does not run the action.</p>
+              {approvalRequests.length ? <div className="assistant-history">
+                {approvalRequests.map((item) => <div className="assistant-history-event" key={item.approval_id}>
+                  <span className="severity-label severity-medium">PENDING</span>
+                  <div>
+                    <b>{item.incident_id}</b>
+                    <p>Requested by {item.requested_by} · Expires {formatDate(item.expires_at)}</p>
+                    {item.preview.steps.map((step, index) => <div className="approval-step-details" key={index}>
+                      <b>{step.label}: {step.target_id}</b>
+                      <small>{step.reason}</small>
+                      <small>Blast radius: {step.blast_radius}</small>
+                      <small>Preconditions: {step.preconditions.join("; ")}</small>
+                      <small>Rollback: {step.rollback_plan}</small>
+                      <small>Verify: {step.post_action_verification}</small>
+                    </div>)}
+                    <div className="heading-actions">
+                      <button className="secondary-button" onClick={() => void decideApproval(item.approval_id, "rejected")} disabled={approvalLoading || !!apiKey.trim()}>Reject</button>
+                      <button className="primary-button" onClick={() => void decideApproval(item.approval_id, "approved")} disabled={approvalLoading || !!apiKey.trim()}>Approve</button>
+                    </div>
+                  </div>
+                </div>)}
+              </div> : <EmptyState title="No pending approvals loaded" text="Load the queue to review tenant-scoped response approval requests. This requires an OIDC admin session." />}
+            </>}
+            <p className="table-footnote">The requester cannot approve their own request. Every decision is audited. Approval records are not execution tokens; production actions remain disabled.</p>
           </section>}
           {section === "risk" && <AnalysisPanel kind="risks" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Risk assessment" description="Deterministic assessment based on the evidence currently available." onRun={() => void loadAnalysis("risks")} findings={findings} />}
           {section === "dependencies" && <AnalysisPanel kind="dependencies" connected={connected} scanId={scanId} loading={loading} analysis={analysis} title="Dependency analysis" description="Relationships and graph checks derived from the selected scan." onRun={() => void loadAnalysis("dependencies")} />}

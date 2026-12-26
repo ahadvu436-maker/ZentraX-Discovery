@@ -6,11 +6,13 @@ starts scans, calls cloud APIs, changes infrastructure, or initiates recovery.
 from __future__ import annotations
 
 from typing import Any
+from dataclasses import asdict
 import json
 
 from asi_core.integrations.history import compare_scans
 from asi_core.agents.defaults import build_default_registry
 from asi_core.orchestration.workflow import AnalysisWorkflow
+from asi_core.analytics.attack_paths import AttackPathSimulator
 
 
 def _observed(asset: dict[str, Any]) -> dict[str, Any]:
@@ -50,6 +52,7 @@ def build_scan_tasks(scan: dict[str, Any], previous_scan: dict[str, Any] | None 
             "region": item.get("region"),
             "criticality": observed.get("criticality"),
             "owner": observed.get("owner") or observed.get("owner_tag"),
+            "evidence_ref": evidence_source if isinstance(evidence_source, str) else None,
         })
 
         # Only explicit provider-collected exposure evidence is passed to this agent.
@@ -135,11 +138,58 @@ def analyze_persisted_scan(scan: dict[str, Any], tenant_id: str | None = None, p
     historical = compare_scans(scan, previous_scan)
     workflow = AnalysisWorkflow(build_default_registry())
     outcome = workflow.run(str(tenant_id or scan.get("tenant_id") or "tenant-context"), tasks)
+    authorized_exposure_evidence = {
+        item.get("asset_id"): item.get("evidence")
+        for item in tasks["exposure"]["observations"]
+        if item.get("asset_id")
+        and item.get("in_authorized_scope") is True
+        and str(item.get("exposure_type", "")).lower()
+        in {"public_admin", "public_storage", "unrestricted_management", "public_ingress"}
+        and isinstance(item.get("evidence"), str)
+        and item.get("evidence").strip()
+    }
+    authorized_exposed_assets = set(authorized_exposure_evidence)
+    graph_nodes_by_id: dict[str, dict[str, Any]] = {}
+    for item in tasks["infrastructure"]["assets"]:
+        asset_id = item.get("id")
+        if not asset_id or asset_id in graph_nodes_by_id:
+            continue
+        graph_nodes_by_id[asset_id] = {
+            "id": asset_id,
+            "internet_exposed": asset_id in authorized_exposed_assets,
+            "critical_asset": str(item.get("criticality") or "").lower() == "critical",
+            "evidence_ref": item.get("evidence_ref"),
+            "evidence_refs": [
+                value for value in (
+                    item.get("evidence_ref"),
+                    authorized_exposure_evidence.get(asset_id),
+                ) if isinstance(value, str) and value.strip()
+            ],
+        }
+    graph_node_ids = set(graph_nodes_by_id)
+    raw_graph_edges = tasks["dependency"]["edges"]
+    graph_edges = [
+        {"source": edge["source_asset_id"], "target": edge["target_asset_id"]}
+        for edge in raw_graph_edges
+        if edge.get("source_asset_id") in graph_node_ids
+        and edge.get("target_asset_id") in graph_node_ids
+    ]
+    attack_paths = AttackPathSimulator().simulate(
+        nodes=list(graph_nodes_by_id.values()), edges=graph_edges
+    ).as_dict()
+    excluded_edges = len(raw_graph_edges) - len(graph_edges)
+    if excluded_edges:
+        attack_paths["limitations"].append(
+            f"{excluded_edges} dependency edges with missing or duplicate inventory endpoints were excluded from path analysis."
+        )
     return {
         "status": "analysis_only",
+        "analysis_completeness": "partial" if outcome.errors else "complete",
+        "attack_path_analysis": attack_paths,
         "scan_id": scan["scan_id"],
         "scan_status": scan.get("status"),
         "historical_comparison": historical,
+        "specialist_errors": [asdict(item) for item in outcome.errors],
         "results": [
             {
                 "agent": result.agent,
