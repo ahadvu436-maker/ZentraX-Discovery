@@ -74,3 +74,39 @@ def test_private_ingress_rule_does_not_create_public_exposure_finding():
     assert not any(item["code"] in {
         "PUBLIC_ADMIN_PORT_EXPOSED", "PUBLIC_INGRESS_CIDR"
     } for item in result["findings"])
+
+
+def test_rds_storage_encryption_true_does_not_create_unencrypted_finding():
+    result = analyze_risks([{
+        "id": "db-encrypted",
+        "provider": "aws",
+        "type": "database_instance",
+        "metadata": {"storage_encrypted": True},
+    }])
+
+    assert not any(item["code"] == "UNENCRYPTED_ASSET" for item in result["findings"])
+
+
+def test_rds_storage_encryption_false_creates_finding_with_source_evidence():
+    result = analyze_risks([{
+        "id": "db-unencrypted",
+        "provider": "aws",
+        "type": "database_instance",
+        "metadata": {"storage_encrypted": False},
+    }])
+
+    finding = next(item for item in result["findings"]
+                   if item["code"] == "UNENCRYPTED_ASSET")
+    assert finding["severity"] == "high"
+    assert finding["evidence"] == {"storage_encrypted": False}
+
+
+def test_rds_unknown_storage_encryption_does_not_create_finding():
+    result = analyze_risks([{
+        "id": "db-unknown",
+        "provider": "aws",
+        "type": "database_instance",
+        "metadata": {"storage_encrypted": None},
+    }])
+
+    assert not any(item["code"] == "UNENCRYPTED_ASSET" for item in result["findings"])
