@@ -112,6 +112,37 @@ def test_execution_reserve_claim_finish_and_idempotency_are_durable_and_tenant_s
     assert finished["result"]["verified"] is True
 
 
+def test_idempotency_key_cannot_be_reused_for_different_execution_inputs():
+    incident_id, approval_id, digest = _approved_execution()
+    repository = PostgresSandboxExecutionRepository()
+    key = f"key-{uuid4().hex}"
+    arguments = {
+        "tenant_id": TENANT_A,
+        "approval_id": approval_id,
+        "incident_id": incident_id,
+        "action_digest": digest,
+        "idempotency_key": key,
+        "environment_id": "isolated-ci-sandbox",
+        "authorization_reference": f"grant-{uuid4().hex}",
+        "requested_by": REQUESTER,
+        "approved_by": APPROVER,
+    }
+    first = repository.reserve(**arguments)
+    assert first["created"] is True
+
+    changed_digest = {**arguments, "action_digest": "f" * 64}
+    with pytest.raises(ValueError, match="different execution inputs"):
+        repository.reserve(**changed_digest)
+
+    changed_environment = {**arguments, "environment_id": "different-sandbox"}
+    with pytest.raises(ValueError, match="different execution inputs"):
+        repository.reserve(**changed_environment)
+
+    changed_grant = {**arguments, "authorization_reference": f"other-{uuid4().hex}"}
+    with pytest.raises(ValueError, match="different execution inputs"):
+        repository.reserve(**changed_grant)
+
+
 def test_live_worker_can_renew_lease_but_another_worker_cannot():
     incident_id, approval_id, digest = _approved_execution()
     repository = PostgresSandboxExecutionRepository()
