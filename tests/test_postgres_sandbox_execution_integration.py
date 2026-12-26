@@ -112,6 +112,44 @@ def test_execution_reserve_claim_finish_and_idempotency_are_durable_and_tenant_s
     assert finished["result"]["verified"] is True
 
 
+def test_live_worker_can_renew_lease_but_another_worker_cannot():
+    incident_id, approval_id, digest = _approved_execution()
+    repository = PostgresSandboxExecutionRepository()
+    reserved = repository.reserve(
+        tenant_id=TENANT_A,
+        approval_id=approval_id,
+        incident_id=incident_id,
+        action_digest=digest,
+        idempotency_key=f"key-{uuid4().hex}",
+        environment_id="isolated-ci-sandbox",
+        authorization_reference=f"grant-{uuid4().hex}",
+        requested_by=REQUESTER,
+        approved_by=APPROVER,
+    )
+    worker_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    claimed = repository.claim(
+        tenant_id=TENANT_A,
+        execution_id=reserved["execution_id"],
+        worker_id=worker_id,
+        lease_seconds=10,
+    )
+    assert claimed is not None
+    renewed = repository.renew_lease(
+        tenant_id=TENANT_A,
+        execution_id=reserved["execution_id"],
+        worker_id=worker_id,
+        lease_seconds=60,
+    )
+    assert renewed["lease_expires_at"] > claimed["lease_expires_at"]
+    with pytest.raises(PermissionError, match="live worker lease"):
+        repository.renew_lease(
+            tenant_id=TENANT_A,
+            execution_id=reserved["execution_id"],
+            worker_id="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            lease_seconds=60,
+        )
+
+
 def test_expired_worker_lease_requires_reconciliation_and_is_not_replayed():
     incident_id, approval_id, digest = _approved_execution()
     repository = PostgresSandboxExecutionRepository()
