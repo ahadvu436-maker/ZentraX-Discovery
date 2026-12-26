@@ -215,6 +215,36 @@ class PostgresSandboxExecutionRepository:
                 )
         return result
 
+    def renew_lease(self, *, tenant_id: str, execution_id: str, worker_id: str,
+                    lease_seconds: int = 60) -> dict[str, Any]:
+        """Extend only the caller's still-live lease; expired work is never revived."""
+        tenant_id = self._tenant(tenant_id)
+        try:
+            execution_id = str(UUID(execution_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("execution_id must be a UUID") from exc
+        worker_id = self._actor(worker_id, "worker_id")
+        if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 10 <= lease_seconds <= 300:
+            raise ValueError("lease_seconds must be between 10 and 300")
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(
+                    """UPDATE asi_sandbox_executions
+                       SET lease_expires_at=now() + (%s * interval '1 second'),
+                           updated_at=now()
+                       WHERE tenant_id=%s AND id=%s AND status='running'
+                         AND worker_id=%s AND lease_expires_at > now()
+                       RETURNING id, approval_id, incident_id, action_digest,
+                                 environment_id, status, worker_id, lease_expires_at,
+                                 result, error_code, created_at, started_at, completed_at""",
+                    (lease_seconds, tenant_id, execution_id, worker_id),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise PermissionError("execution is not owned by this live worker lease")
+                return self._row(row)
+
     def finish(self, *, tenant_id: str, execution_id: str, worker_id: str,
                status: str, result: dict[str, Any] | None = None,
                error_code: str | None = None) -> dict[str, Any]:
