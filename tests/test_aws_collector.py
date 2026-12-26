@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from connectors.aws.collector import AwsDiscoveryCollector, AwsScope
+from risk_analysis.engine import analyze_risks
 
 
 ACCOUNT = "123456789012"
@@ -235,3 +236,38 @@ def test_collector_uses_only_read_only_inventory_operations():
     assert backup_operations == [
         "list_backup_plans", "list_backup_vaults", "list_recovery_points_by_backup_vault"
     ]
+
+
+def test_unencrypted_rds_collector_evidence_produces_risk_finding():
+    session = make_session()
+    session.clients["rds"] = FakeClient(pages=[{"DBInstances": [{
+        "DBInstanceIdentifier": "demo-db",
+        "DBInstanceArn": "arn:aws:rds:us-east-1:123456789012:db:demo-db",
+        "Engine": "postgres",
+        "EngineVersion": "16.1",
+        "DBInstanceStatus": "available",
+        "StorageEncrypted": False,
+        "MultiAZ": False,
+        "PubliclyAccessible": False,
+        "DBSubnetGroup": {"VpcId": "vpc-demo"},
+    }]}])
+
+    result = AwsDiscoveryCollector(
+        AwsScope(ACCOUNT, ("us-east-1",)),
+        session=session,
+        account_id_resolver=lambda _: ACCOUNT,
+    ).collect()
+    rds = next(asset for asset in result["assets"]
+               if asset["asset_type"] == "database_instance")
+
+    risks = analyze_risks([{
+        "id": rds["resource_id"],
+        "asset_type": rds["asset_type"],
+        "provider": rds["provider"],
+        "metadata": rds["observed"],
+    }])
+
+    finding = next(item for item in risks["findings"]
+                   if item["code"] == "UNENCRYPTED_ASSET")
+    assert finding["asset_id"] == rds["resource_id"]
+    assert finding["evidence"] == {"storage_encrypted": False}
