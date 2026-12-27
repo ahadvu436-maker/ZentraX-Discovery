@@ -34,6 +34,17 @@ jobs:
           docker compose -f docker-compose.enterprise.yml config --quiet
           docker build --tag zentrax-discovery:ci .
           docker run --rm --entrypoint python zentrax-discovery:ci -c "import importlib.util; assert importlib.util.find_spec('pytest') is None, 'pytest must not be installed in the runtime image'; assert importlib.util.find_spec('PIL') is None, 'Pillow must not be installed until the patched release is available'; from backend.app.pdf_text import build_text_pdf; assert build_text_pdf('CI PDF', [('Check', ['text'])]).startswith(b'%PDF')"
+          docker run --detach --rm --name zentrax-discovery-startup --publish 127.0.0.1:18080:8000 zentrax-discovery:ci
+          trap 'docker stop zentrax-discovery-startup >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18080/health/ready; then
+              docker exec zentrax-discovery-startup test -w /var/lib/zentrax
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs zentrax-discovery-startup
+          exit 1
       - name: Validate Prometheus configuration and alert rules
         run: |
           docker run --rm --entrypoint=/bin/promtool -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v2.54.1 check config /etc/prometheus/prometheus.yml

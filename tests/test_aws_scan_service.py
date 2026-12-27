@@ -46,7 +46,13 @@ def test_service_adapter_returns_scoped_read_only_inventory():
     assert result["read_only"] is True
     assert result["assets"] == []
     assert result["collection_errors"] == []
-    assert ("sts", {}) in session.calls
-    assert ("ec2", {"region_name": "us-east-1"}) in session.calls
-    assert ("rds", {"region_name": "us-east-1"}) in session.calls
-    assert ("s3", {}) in session.calls
+    assert {service for service, _ in session.calls} >= {"sts", "ec2", "rds", "s3"}
+    for _, options in session.calls:
+        config = options["config"]
+        assert config.connect_timeout == 10.0
+        assert config.read_timeout == 60.0
+    assert all(
+        options.get("region_name") == "us-east-1"
+        for service, options in session.calls
+        if service in {"ec2", "rds", "backup"}
+    )

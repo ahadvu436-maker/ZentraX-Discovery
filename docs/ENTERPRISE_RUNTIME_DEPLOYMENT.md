@@ -80,6 +80,8 @@ name. The worker uses the same image with a separate process command. Configure
 multiple worker replicas only after sizing PostgreSQL connection limits and
 validating tenant-specific scheduling. Set `ZENTRAX_WORKER_TENANT_IDS` to an explicit comma-separated allowlist of tenant UUIDs (or the legacy single `ZENTRAX_WORKER_TENANT_ID`). The worker claims jobs one tenant at a time, sets transaction-local PostgreSQL RLS context for that tenant, and never enumerates tenants through a privileged cross-tenant query. Multiple worker replicas may share the allowlist; PostgreSQL row locks and `SKIP LOCKED` prevent duplicate claims.
 
+Provider requests use per-request timeouts rather than a scan-wide deadline. Set `ZENTRAX_CLOUD_CONNECT_TIMEOUT_SECONDS` (default `10`) and `ZENTRAX_CLOUD_REQUEST_TIMEOUT_SECONDS` (default `60`); both must be finite values from `0.1` through `600` seconds. AWS applies these as Botocore connection/read timeouts to discovery, Secrets Manager and STS calls, with at most three total attempts; Azure applies them to each Resource Graph HTTP request; GCP applies the request timeout to each Cloud Asset RPC/page. A provider timeout is recorded as a safe partial-result error when other inventory was collected. These settings do not guarantee live provider compatibility.
+
 ## Monitoring and alerts
 
 Prometheus configuration is in `monitoring/prometheus.yml`; alert rules are

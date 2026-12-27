@@ -31,7 +31,7 @@ class FakeResolver:
 
 
 class FakeGcpClient:
-    def search_all_resources(self, request):
+    def search_all_resources(self, request, **_kwargs):
         return iter([])
 
 

@@ -14,6 +14,7 @@ from backend.app.postgres_scan_repository import PostgresCloudScanRepository
 from backend.app.postgres_cloud_jobs import PostgresCloudJobRepository
 from backend.app.server_cloud_credentials import ServerSideCloudCredentialResolver
 from monitoring.prometheus_metrics import WORKER_JOBS, WORKER_JOB_DURATION
+from connectors.provider_timeouts import classify_provider_failure
 
 logger = logging.getLogger(__name__)
 
@@ -137,12 +138,14 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
             },
         )
     except Exception as exc:
+        failure_category = classify_provider_failure(exc)
         logger.error(
             "cloud_discovery_job_execution_failed",
             extra={
                 "tenant_id": tenant_id, "job_id": job["job_id"],
                 "scan_id": job["scan_id"], "provider": job["provider"],
                 "error_type": type(exc).__name__,
+                "failure_category": failure_category,
             },
         )
         if not lease_lost.is_set():
@@ -150,7 +153,11 @@ def run_once(*, tenant_id: str, worker_id: str | None = None) -> bool:
             jobs.fail(
                 tenant_id=tenant_id, job_id=job["job_id"],
                 scan_id=job["scan_id"],
-                error_code="cloud_discovery_execution_failed",
+                error_code={
+                    "timeout": "cloud_provider_timeout",
+                    "permission_denied": "cloud_provider_permission_denied",
+                    "malformed_response": "cloud_provider_malformed_response",
+                }.get(failure_category, "cloud_discovery_execution_failed"),
                 retry=retry, worker_id=worker_id,
             )
         else:
