@@ -194,7 +194,10 @@ class AwsDiscoveryCollector:
         )
         for service, collector in collectors:
             try:
-                collector(region, assets)
+                if service == "backup":
+                    collector(region, assets, errors)
+                else:
+                    collector(region, assets)
             except Exception as exc:
                 errors.append({
                     "service": service, "region": region, **safe_provider_failure(exc)
@@ -322,7 +325,12 @@ class AwsDiscoveryCollector:
                 })
 
 
-    def _collect_backup(self, region: str, assets: list[dict[str, Any]]) -> None:
+    def _collect_backup(
+        self,
+        region: str,
+        assets: list[dict[str, Any]],
+        errors: list[dict[str, str]],
+    ) -> None:
         """Collect AWS Backup plans, vaults and recovery-point metadata."""
         client = self._client("backup", region_name=region)
         for page in client.get_paginator("list_backup_plans").paginate():
