@@ -1,8 +1,10 @@
 from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 
 from connectors.aws.collector import AwsDiscoveryCollector, AwsScope
+from connectors.provider_timeouts import ProviderTimeoutSettings
 
 
 ACCOUNT = "123456789012"
@@ -182,9 +184,43 @@ def test_collector_normalizes_ec2_rds_and_s3_inventory():
     assert by_type["backup_vault"]["observed"]["number_of_recovery_points"] == 1
     assert by_type["backup_recovery_point"]["observed"]["is_encrypted"] is True
     assert result["collection_errors"] == []
-    assert ("ec2", {"region_name": "us-east-1"}) in session.calls
-    assert ("rds", {"region_name": "us-east-1"}) in session.calls
-    assert ("s3", {}) in session.calls
+    ec2_options = next(options for service, options in session.calls if service == "ec2")
+    assert ec2_options["region_name"] == "us-east-1"
+    config = ec2_options["config"]
+    assert config.connect_timeout == 10.0
+    assert config.read_timeout == 60.0
+    assert config.retries["total_max_attempts"] == 3
+    assert any(service == "rds" for service, _ in session.calls)
+    assert any(service == "s3" for service, _ in session.calls)
+
+
+def test_aws_provider_timeout_is_classified_and_partial_inventory_is_retained():
+    session = make_session()
+    session.clients["ec2"] = FakeClient(
+        pages=make_session().clients["ec2"].pages,
+        error=ReadTimeoutError(
+            endpoint_url="https://example.invalid",
+            error="sensitive provider response",
+        ),
+        error_operation="describe_instances",
+    )
+    result = AwsDiscoveryCollector(
+        AwsScope(ACCOUNT, ("us-east-1",)),
+        session=session,
+        account_id_resolver=lambda _: ACCOUNT,
+        timeouts=ProviderTimeoutSettings(2.5, 35),
+    ).collect()
+
+    failure = next(item for item in result["collection_errors"] if item["service"] == "ec2")
+    assert failure == {
+        "service": "ec2", "region": "us-east-1",
+        "error": "ReadTimeoutError", "failure_category": "timeout",
+    }
+    assert "sensitive provider response" not in repr(result)
+    assert any(asset["asset_type"] == "database_instance" for asset in result["assets"])
+    ec2_options = next(options for service, options in session.calls if service == "ec2")
+    assert ec2_options["config"].connect_timeout == 2.5
+    assert ec2_options["config"].read_timeout == 35
 
 
 def test_collection_error_is_reported_without_claiming_resource_absence():
@@ -235,3 +271,30 @@ def test_collector_uses_only_read_only_inventory_operations():
     assert backup_operations == [
         "list_backup_plans", "list_backup_vaults", "list_recovery_points_by_backup_vault"
     ]
+
+def test_backup_plan_detail_failure_is_recorded_without_aborting_backup_inventory():
+    session = make_session()
+
+    def fail_get_backup_plan(**_kwargs):
+        raise RuntimeError("sensitive backup provider response")
+
+    session.clients["backup"].get_backup_plan = fail_get_backup_plan
+    result = AwsDiscoveryCollector(
+        AwsScope(ACCOUNT, ("us-east-1",)),
+        session=session,
+        account_id_resolver=lambda _: ACCOUNT,
+    ).collect()
+
+    failure = next(
+        item for item in result["collection_errors"]
+        if item["service"] == "backup.get_backup_plan"
+    )
+    assert failure == {
+        "service": "backup.get_backup_plan",
+        "region": "us-east-1",
+        "error": "RuntimeError",
+    }
+    plan = next(asset for asset in result["assets"] if asset["asset_type"] == "backup_plan")
+    assert plan["observed"]["plan_detail_error"] == "RuntimeError"
+    assert any(asset["asset_type"] == "backup_vault" for asset in result["assets"])
+    assert "sensitive backup provider response" not in repr(result)

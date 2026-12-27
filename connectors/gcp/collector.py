@@ -8,6 +8,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from connectors.provider_timeouts import (
+    ProviderTimeoutSettings,
+    gcp_retry_policy,
+    safe_provider_failure,
+)
+
 try:
     from google.cloud import asset_v1
     from google.protobuf.json_format import MessageToDict
@@ -40,13 +46,19 @@ class GcpScope:
 
 
 class GcpDiscoveryCollector:
-    def __init__(self, scope: GcpScope, client: Any | None = None):
+    def __init__(
+        self,
+        scope: GcpScope,
+        client: Any | None = None,
+        timeouts: ProviderTimeoutSettings | None = None,
+    ):
         scope.validate()
         if client is None:
             if asset_v1 is None:
                 raise RuntimeError("Install requirements-cloud.txt to use the GCP connector.")
             client = asset_v1.AssetServiceClient()
         self.scope, self.client = scope, client
+        self.timeouts = timeouts or ProviderTimeoutSettings.from_env()
 
     def collect(self) -> dict[str, Any]:
         assets: list[dict[str, Any]] = []
@@ -58,7 +70,11 @@ class GcpDiscoveryCollector:
                     "query": "",
                     "asset_types": [],
                 }
-                for item in self.client.search_all_resources(request=request):
+                for item in self.client.search_all_resources(
+                    request=request,
+                    retry=gcp_retry_policy(self.timeouts),
+                    timeout=self.timeouts.request_timeout_seconds,
+                ):
                     asset_type = str(getattr(item, "asset_type", "unknown"))
                     name = str(getattr(item, "name", ""))
                     additional = getattr(item, "additional_attributes", {})
@@ -89,7 +105,7 @@ class GcpDiscoveryCollector:
                 errors.append({
                     "service": "cloud_asset_inventory",
                     "project_id": project_id,
-                    "error": type(exc).__name__,
+                    **safe_provider_failure(exc),
                 })
         return {
             "provider": "gcp",

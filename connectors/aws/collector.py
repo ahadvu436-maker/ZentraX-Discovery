@@ -9,6 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from connectors.provider_timeouts import (
+    ProviderTimeoutSettings,
+    aws_client_config,
+    safe_provider_failure,
+)
 
 MAX_AUTHORIZED_REGIONS = 20
 
@@ -41,7 +46,8 @@ class AwsDiscoveryCollector:
     """Collect limited AWS inventory within an explicitly authorized account/region scope."""
 
     def __init__(self, scope: AwsScope, session: Any | None = None,
-                 account_id_resolver: Callable[[Any], str] | None = None) -> None:
+                 account_id_resolver: Callable[[Any], str] | None = None,
+                 timeouts: ProviderTimeoutSettings | None = None) -> None:
         scope.validate()
         if session is None:
             if boto3 is None:
@@ -49,11 +55,21 @@ class AwsDiscoveryCollector:
             session = boto3.Session()
         self.session = session
         self.scope = scope
+        self.timeouts = timeouts or ProviderTimeoutSettings.from_env()
         self._account_id_resolver = account_id_resolver or self._resolve_account_id
 
-    @staticmethod
-    def _resolve_account_id(session: Any) -> str:
-        sts = session.client("sts")
+    def _client(self, service: str, *, region_name: str | None = None) -> Any:
+        if boto3 is None:
+            raise RuntimeError("Install boto3 to use the AWS connector.")
+        client_options: dict[str, Any] = {
+            "config": aws_client_config(self.timeouts)
+        }
+        if region_name is not None:
+            client_options["region_name"] = region_name
+        return self.session.client(service, **client_options)
+
+    def _resolve_account_id(self, session: Any) -> str:
+        sts = self._client("sts")
         return str(sts.get_caller_identity().get("Account", ""))
 
     def _verify_account(self) -> None:
@@ -71,7 +87,7 @@ class AwsDiscoveryCollector:
 
         # S3 bucket listing is account-wide. It is called once and records metadata only.
         try:
-            s3 = self.session.client("s3")
+            s3 = self._client("s3")
             for bucket in s3.list_buckets().get("Buckets", []):
                 name = bucket.get("Name", "")
                 observed: dict[str, Any] = {
@@ -110,7 +126,12 @@ class AwsDiscoveryCollector:
                                 response.get("PolicyStatus", {}).get("IsPublic") is True
                             )
                     except Exception as exc:
-                        observed.setdefault("collection_errors", {})[operation] = type(exc).__name__
+                        observed.setdefault("collection_errors", {})[operation] = safe_provider_failure(exc)
+                        errors.append({
+                            "service": f"s3.{operation}",
+                            "region": "global",
+                            **safe_provider_failure(exc),
+                        })
                 access_block = observed.get("public_access_block")
                 if isinstance(access_block, dict):
                     observed["blocks_public_access"] = all(
@@ -142,7 +163,9 @@ class AwsDiscoveryCollector:
                     "evidence_source": "s3.list_buckets+bucket_configuration",
                 })
         except Exception as exc:
-            errors.append({"service": "s3", "region": "global", "error": type(exc).__name__})
+            errors.append({
+                "service": "s3", "region": "global", **safe_provider_failure(exc)
+            })
 
         return {
             "provider": "aws",
@@ -171,12 +194,17 @@ class AwsDiscoveryCollector:
         )
         for service, collector in collectors:
             try:
-                collector(region, assets)
+                if service == "backup":
+                    collector(region, assets, errors)
+                else:
+                    collector(region, assets)
             except Exception as exc:
-                errors.append({"service": service, "region": region, "error": type(exc).__name__})
+                errors.append({
+                    "service": service, "region": region, **safe_provider_failure(exc)
+                })
 
     def _collect_ec2(self, region: str, assets: list[dict[str, Any]]) -> None:
-        client = self.session.client("ec2", region_name=region)
+        client = self._client("ec2", region_name=region)
         paginator = client.get_paginator("describe_instances")
         for page in paginator.paginate():
             for reservation in page.get("Reservations", []):
@@ -199,7 +227,7 @@ class AwsDiscoveryCollector:
                     })
 
     def _collect_vpcs(self, region: str, assets: list[dict[str, Any]]) -> None:
-        client = self.session.client("ec2", region_name=region)
+        client = self._client("ec2", region_name=region)
         for page in client.get_paginator("describe_vpcs").paginate():
             for vpc in page.get("Vpcs", []):
                 vpc_id = vpc.get("VpcId", "")
@@ -216,7 +244,7 @@ class AwsDiscoveryCollector:
                 })
 
     def _collect_subnets(self, region: str, assets: list[dict[str, Any]]) -> None:
-        client = self.session.client("ec2", region_name=region)
+        client = self._client("ec2", region_name=region)
         for page in client.get_paginator("describe_subnets").paginate():
             for subnet in page.get("Subnets", []):
                 subnet_id = subnet.get("SubnetId", "")
@@ -235,7 +263,7 @@ class AwsDiscoveryCollector:
                 })
 
     def _collect_security_groups(self, region: str, assets: list[dict[str, Any]]) -> None:
-        client = self.session.client("ec2", region_name=region)
+        client = self._client("ec2", region_name=region)
         for page in client.get_paginator("describe_security_groups").paginate():
             for group in page.get("SecurityGroups", []):
                 group_id = group.get("GroupId", "")
@@ -253,7 +281,7 @@ class AwsDiscoveryCollector:
                 })
 
     def _collect_volumes(self, region: str, assets: list[dict[str, Any]]) -> None:
-        client = self.session.client("ec2", region_name=region)
+        client = self._client("ec2", region_name=region)
         for page in client.get_paginator("describe_volumes").paginate():
             for volume in page.get("Volumes", []):
                 volume_id = volume.get("VolumeId", "")
@@ -275,7 +303,7 @@ class AwsDiscoveryCollector:
                 })
 
     def _collect_rds(self, region: str, assets: list[dict[str, Any]]) -> None:
-        client = self.session.client("rds", region_name=region)
+        client = self._client("rds", region_name=region)
         paginator = client.get_paginator("describe_db_instances")
         for page in paginator.paginate():
             for db in page.get("DBInstances", []):
@@ -297,9 +325,14 @@ class AwsDiscoveryCollector:
                 })
 
 
-    def _collect_backup(self, region: str, assets: list[dict[str, Any]]) -> None:
+    def _collect_backup(
+        self,
+        region: str,
+        assets: list[dict[str, Any]],
+        errors: list[dict[str, str]],
+    ) -> None:
         """Collect AWS Backup plans, vaults and recovery-point metadata."""
-        client = self.session.client("backup", region_name=region)
+        client = self._client("backup", region_name=region)
         for page in client.get_paginator("list_backup_plans").paginate():
             for plan in page.get("BackupPlansList", []):
                 plan_id = plan.get("BackupPlanId", "")
@@ -321,6 +354,11 @@ class AwsDiscoveryCollector:
                                 })
                     except Exception as exc:
                         plan_detail_error = type(exc).__name__
+                        errors.append({
+                            "service": "backup.get_backup_plan",
+                            "region": region,
+                            **safe_provider_failure(exc),
+                        })
                 assets.append({
                     "provider": "aws", "asset_type": "backup_plan",
                     "resource_id": plan.get("BackupPlanArn", plan_id),

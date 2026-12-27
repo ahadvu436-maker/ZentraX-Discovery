@@ -39,8 +39,10 @@ class FakeSession:
         self.secrets = secrets or FakeSecrets()
         self.sts = sts or FakeSts()
         self.kwargs = kwargs
+        self.client_options = {}
 
-    def client(self, name):
+    def client(self, name, **kwargs):
+        self.client_options[name] = kwargs
         if name == "secretsmanager":
             return self.secrets
         if name == "sts":
@@ -94,6 +96,11 @@ def test_aws_resolver_uses_managed_external_id_and_sts_assume_role(monkeypatch):
     }
     assert factory.source.sts.kwargs["ExternalId"] == "test-secret"
     assert factory.source.sts.kwargs["DurationSeconds"] == 900
+    for service in ("secretsmanager", "sts"):
+        config = factory.source.client_options[service]["config"]
+        assert config.connect_timeout == 10.0
+        assert config.read_timeout == 60.0
+        assert config.retries["total_max_attempts"] == 3
 
 
 def test_azure_resolver_builds_service_principal_from_secret(monkeypatch):

@@ -9,6 +9,11 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from connectors.provider_timeouts import (
+    ProviderTimeoutSettings,
+    safe_provider_failure,
+)
+
 try:
     from azure.identity import DefaultAzureCredential
     from azure.mgmt.resourcegraph import ResourceGraphClient
@@ -35,7 +40,13 @@ class AzureScope:
 
 
 class AzureDiscoveryCollector:
-    def __init__(self, scope: AzureScope, client: Any | None = None, credential: Any | None = None):
+    def __init__(
+        self,
+        scope: AzureScope,
+        client: Any | None = None,
+        credential: Any | None = None,
+        timeouts: ProviderTimeoutSettings | None = None,
+    ):
         scope.validate()
         if client is None:
             if ResourceGraphClient is None:
@@ -43,6 +54,7 @@ class AzureDiscoveryCollector:
             credential = credential or DefaultAzureCredential()
             client = ResourceGraphClient(credential)
         self.scope, self.client = scope, client
+        self.timeouts = timeouts or ProviderTimeoutSettings.from_env()
 
     def collect(self) -> dict[str, Any]:
         query = (
@@ -62,7 +74,11 @@ class AzureDiscoveryCollector:
                     query=query,
                     options=options,
                 )
-                response = self.client.resources(request)
+                response = self.client.resources(
+                    request,
+                    connection_timeout=self.timeouts.connection_timeout_seconds,
+                    read_timeout=self.timeouts.request_timeout_seconds,
+                )
                 rows = response.data or []
                 for row in rows:
                     row = dict(row)
@@ -94,7 +110,9 @@ class AzureDiscoveryCollector:
                 if not skip_token:
                     break
         except Exception as exc:
-            errors.append({"service": "azure_resource_graph", "error": type(exc).__name__})
+            errors.append({
+                "service": "azure_resource_graph", **safe_provider_failure(exc)
+            })
         return {
             "provider": "azure",
             "authorized_subscriptions": list(self.scope.subscription_ids),

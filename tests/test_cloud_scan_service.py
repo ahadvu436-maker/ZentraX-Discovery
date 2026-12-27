@@ -44,12 +44,12 @@ class FakeAwsSession:
 
 
 class FakeAzureClient:
-    def resources(self, request):
+    def resources(self, request, **_kwargs):
         return SimpleNamespace(data=[], skip_token=None)
 
 
 class FakeGcpClient:
-    def search_all_resources(self, request):
+    def search_all_resources(self, request, **_kwargs):
         return iter([])
 
 

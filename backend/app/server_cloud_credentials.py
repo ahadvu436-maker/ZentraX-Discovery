@@ -17,6 +17,10 @@ from backend.app.cloud_authorization import (
     CloudCredentialResolver,
     ResolvedCloudCredential,
 )
+from connectors.provider_timeouts import (
+    ProviderTimeoutSettings,
+    aws_client_config,
+)
 
 _ROLE_ARN = re.compile(r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$")
 _SECRET_ARN = re.compile(
@@ -35,8 +39,14 @@ class ServerSideCloudCredentialResolver(CloudCredentialResolver):
     secretsmanager:GetSecretValue for only these configured secret ARNs.
     """
 
-    def __init__(self, *, session_factory: Any | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        session_factory: Any | None = None,
+        timeouts: ProviderTimeoutSettings | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self.timeouts = timeouts or ProviderTimeoutSettings.from_env()
 
     def _session_factory_or_default(self):
         if self._session_factory is not None:
@@ -77,7 +87,10 @@ class ServerSideCloudCredentialResolver(CloudCredentialResolver):
         if not isinstance(secret_arn, str) or not _SECRET_ARN.fullmatch(secret_arn):
             raise CloudAuthorizationError(f"The configured {provider} secret ARN is invalid.")
         try:
-            response = session.client("secretsmanager").get_secret_value(
+            response = session.client(
+                "secretsmanager",
+                config=aws_client_config(self.timeouts),
+            ).get_secret_value(
                 SecretId=secret_arn, VersionStage="AWSCURRENT"
             )
             return self._secret_string(response, provider)
@@ -102,7 +115,10 @@ class ServerSideCloudCredentialResolver(CloudCredentialResolver):
                 raise CloudAuthorizationError("The configured AWS role ARN is invalid.")
             external_id = self._get_secret(source_session, binding.get("external_id_secret_arn"), "AWS external-ID")
             try:
-                response = source_session.client("sts").assume_role(
+                response = source_session.client(
+                    "sts",
+                    config=aws_client_config(self.timeouts),
+                ).assume_role(
                     RoleArn=role_arn,
                     RoleSessionName="ZentraXDiscoveryReadOnly",
                     ExternalId=external_id,
