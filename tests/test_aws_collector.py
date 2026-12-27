@@ -271,3 +271,30 @@ def test_collector_uses_only_read_only_inventory_operations():
     assert backup_operations == [
         "list_backup_plans", "list_backup_vaults", "list_recovery_points_by_backup_vault"
     ]
+
+def test_backup_plan_detail_failure_is_recorded_without_aborting_backup_inventory():
+    session = make_session()
+
+    def fail_get_backup_plan(**_kwargs):
+        raise RuntimeError("sensitive backup provider response")
+
+    session.clients["backup"].get_backup_plan = fail_get_backup_plan
+    result = AwsDiscoveryCollector(
+        AwsScope(ACCOUNT, ("us-east-1",)),
+        session=session,
+        account_id_resolver=lambda _: ACCOUNT,
+    ).collect()
+
+    failure = next(
+        item for item in result["collection_errors"]
+        if item["service"] == "backup.get_backup_plan"
+    )
+    assert failure == {
+        "service": "backup.get_backup_plan",
+        "region": "us-east-1",
+        "error": "RuntimeError",
+    }
+    plan = next(asset for asset in result["assets"] if asset["asset_type"] == "backup_plan")
+    assert plan["observed"]["plan_detail_error"] == "RuntimeError"
+    assert any(asset["asset_type"] == "backup_vault" for asset in result["assets"])
+    assert "sensitive backup provider response" not in repr(result)
