@@ -1,4 +1,4 @@
 # Development and test dependencies
 -r requirements-cloud.txt
 pytest>=9.2.0,<10
-httpx2>=2.18,<3
+httpx2>=2.18.2,<3
