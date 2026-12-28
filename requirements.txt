@@ -1,6 +1,6 @@
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
-pydantic>=2.8,<3
+pydantic>=2.14.4,<3
 cryptography>=51.0.1,<52
 psycopg[binary,pool]>=3.2,<4
 
