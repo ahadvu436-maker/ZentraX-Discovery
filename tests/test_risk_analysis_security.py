@@ -134,3 +134,28 @@ def test_explicit_rds_storage_encryption_false_is_not_masked_by_unknown_encrypte
     finding = next(item for item in result["findings"]
                    if item["code"] == "UNENCRYPTED_ASSET")
     assert finding["evidence"] == {"storage_encrypted": False}
+
+def test_rds_storage_encryption_false_is_not_masked_by_legacy_true_value():
+    result = analyze_risks([{
+        "id": "db-rds-conflicting-evidence",
+        "provider": "aws",
+        "type": "database_instance",
+        "metadata": {"storage_encrypted": False, "encrypted": True},
+    }])
+
+    finding = next(item for item in result["findings"]
+                   if item["code"] == "UNENCRYPTED_ASSET")
+    assert finding["evidence"] == {"storage_encrypted": False}
+
+
+def test_legacy_encrypted_false_still_creates_unencrypted_finding():
+    result = analyze_risks([{
+        "id": "legacy-encrypted-field",
+        "provider": "aws",
+        "type": "block_storage_volume",
+        "metadata": {"encrypted": False},
+    }])
+
+    finding = next(item for item in result["findings"]
+                   if item["code"] == "UNENCRYPTED_ASSET")
+    assert finding["evidence"] == {"encrypted": False}
