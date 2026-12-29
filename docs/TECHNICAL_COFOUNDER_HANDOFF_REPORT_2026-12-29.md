@@ -248,3 +248,13 @@ A follow-up repository review was performed after this handover report was first
 5. Keep all live cloud scans, deployments and customer operations blocked until written authorization and the existing staging gates are satisfied.
 
 **Decision at this checkpoint:** PR #93 is the preferred validation candidate; no PR was merged, no branch was closed, and no deployment or live scan was performed.
+
+## 11. Engineering progress — PR #93 regression coverage (2026-12-29)
+
+- Added two focused regression tests to the existing PR #93 branch in tests/test_risk_analysis_security.py:
+  - canonical AWS RDS storage_encrypted=false must remain a finding even if the legacy encrypted field says true;
+  - legacy encrypted=false evidence must continue to produce an UNENCRYPTED_ASSET finding.
+- Commit: 9a1ceb3b36e24522ff5619616db61fef4415942a.
+- Five isolated assertions against the PR #93 risk-engine logic passed, covering canonical false with conflicting legacy true, legacy false, true, unknown/null, and missing evidence.
+- This was an isolated logic check, not execution of the repository pytest suite. The latest commit had no workflow runs returned for pull_request or push; earlier PR #93 workflow attempts had action_required and zero jobs. Full pytest and PostgreSQL integration remain unverified.
+- PR #93 remains open; main was not changed. No merge, deployment, or live cloud scan was performed.
