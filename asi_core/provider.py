@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -55,11 +57,79 @@ class ProviderConfig:
         return timeout
 
 
+class ProviderCircuitBreaker:
+    """Thread-safe per-process breaker with a single half-open probe."""
+
+    def __init__(self, *, failure_threshold: int = 5, reset_timeout_seconds: float = 30.0):
+        if failure_threshold < 1 or reset_timeout_seconds <= 0:
+            raise ValueError("circuit breaker limits must be positive")
+        self._threshold = failure_threshold
+        self._reset_timeout = reset_timeout_seconds
+        self._lock = threading.Lock()
+        self._failures = 0
+        self._opened_until = 0.0
+        self._state = "closed"
+        self._probe_in_flight = False
+
+    def before_call(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if self._state == "open":
+                if now < self._opened_until:
+                    raise ProviderError("ASI:One circuit breaker is open; retry later")
+                self._state = "half_open"
+                self._probe_in_flight = True
+                return
+            if self._state == "half_open":
+                if self._probe_in_flight:
+                    raise ProviderError("ASI:One recovery probe is already in progress")
+                self._probe_in_flight = True
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._state = "closed"
+            self._failures = 0
+            self._opened_until = 0.0
+            self._probe_in_flight = False
+
+    def record_failure(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._probe_in_flight = False
+            self._failures += 1
+            if self._state == "half_open" or self._failures >= self._threshold:
+                self._state = "open"
+                self._opened_until = now + self._reset_timeout
+
+    def snapshot(self) -> dict[str, int | str]:
+        with self._lock:
+            return {
+                "state": self._state,
+                "consecutive_failures": self._failures,
+                "retry_after_seconds": max(0, int(self._opened_until - time.monotonic())),
+            }
+
+
+_CIRCUIT_BREAKERS: dict[tuple[str, str], ProviderCircuitBreaker] = {}
+_CIRCUIT_BREAKERS_LOCK = threading.Lock()
+
+
+def _shared_circuit(config: ProviderConfig) -> ProviderCircuitBreaker:
+    key = (config.base_url.rstrip("/"), config.model)
+    with _CIRCUIT_BREAKERS_LOCK:
+        breaker = _CIRCUIT_BREAKERS.get(key)
+        if breaker is None:
+            breaker = ProviderCircuitBreaker()
+            _CIRCUIT_BREAKERS[key] = breaker
+        return breaker
+
+
 class ASIOneProvider:
     """Thin provider adapter. It never executes model-requested tools."""
 
     def __init__(self, config: ProviderConfig):
         self._config = config
+        self._circuit = _shared_circuit(config)
 
     def complete(self, messages: list[dict[str, str]]) -> str:
         if not messages or len(messages) > 40:
@@ -70,6 +140,16 @@ class ASIOneProvider:
             if not isinstance(item["content"], str) or len(item["content"]) > 20000:
                 raise ValueError("message content is invalid or too long")
 
+        self._circuit.before_call()
+        try:
+            answer = self._complete_request(messages)
+        except ProviderError:
+            self._circuit.record_failure()
+            raise
+        self._circuit.record_success()
+        return answer
+
+    def _complete_request(self, messages: list[dict[str, str]]) -> str:
         payload = json.dumps({
             "model": self._config.model,
             "messages": messages,

@@ -113,3 +113,75 @@ class PostgresTelemetryStore:
                         actor_user_id=actor_user_id,
                     )
         return {"inserted": inserted, "duplicates": duplicates, "rejected": 0}
+
+
+    def list_recent_events(
+        self, *, tenant_id: str, lookback_hours: int = 24,
+        limit: int = 1000, scope_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read and integrity-check recent telemetry under tenant RLS."""
+        tenant_id = self._tenant(tenant_id)
+        if not isinstance(lookback_hours, int) or isinstance(lookback_hours, bool) or not 1 <= lookback_hours <= 720:
+            raise ValueError("lookback_hours must be between 1 and 720")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 5000:
+            raise ValueError("limit must be between 1 and 5000")
+        if scope_id is not None and (
+            not isinstance(scope_id, str) or not scope_id.strip() or len(scope_id) > 500
+        ):
+            raise ValueError("scope_id must be a non-empty string of at most 500 characters")
+
+        query = """SELECT source_event_id, source, event_type, observed_at,
+                          evidence_ref, scope_id, authorization_reference,
+                          payload, payload_sha256
+                   FROM asi_security_telemetry_events
+                   WHERE tenant_id=%s
+                     AND observed_at >= now() - (%s * interval '1 hour')"""
+        params: list[Any] = [tenant_id, lookback_hours]
+        if scope_id is not None:
+            query += " AND scope_id=%s"
+            params.append(scope_id)
+        query += " ORDER BY observed_at DESC, id DESC LIMIT %s"
+        params.append(limit)
+
+        records: list[dict[str, Any]] = []
+        with self._connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant_id,))
+                cursor.execute(query, tuple(params))
+                rows = cursor.fetchall()
+
+        for row in rows:
+            (event_id, source, event_type, observed_at, evidence_ref,
+             row_scope, authorization_reference, payload, stored_digest) = row
+            if not isinstance(payload, dict):
+                try:
+                    payload = json.loads(payload)
+                except (TypeError, json.JSONDecodeError) as exc:
+                    raise TelemetryStoreError("Stored telemetry payload is unreadable.") from exc
+            encoded = json.dumps(
+                payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            )
+            actual_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if actual_digest != str(stored_digest).strip():
+                raise TelemetryStoreError("Stored telemetry integrity check failed.")
+            if (
+                payload.get("event_id") != event_id
+                or payload.get("source") != source
+                or payload.get("event_type") != event_type
+                or payload.get("evidence_ref") != evidence_ref
+                or payload.get("scope_id") != row_scope
+                or payload.get("authorization_reference") != authorization_reference
+            ):
+                raise TelemetryStoreError("Stored telemetry columns do not match the integrity-checked payload.")
+            records.append({
+                "event_id": event_id,
+                "source": source,
+                "event_type": event_type,
+                "observed_at": observed_at.isoformat(),
+                "evidence_ref": evidence_ref,
+                "scope_id": row_scope,
+                "authorization_reference": authorization_reference,
+                "payload_sha256": actual_digest,
+                "payload": payload,
+            })
+        return records

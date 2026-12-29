@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from asi_core.provider import ASIOneProvider, ProviderConfig, ProviderError
+from asi_core.provider import ASIOneProvider, ProviderConfig, ProviderError, ProviderCircuitBreaker
 from asi_core.service import IntelligenceService
 from asi_core.safety import build_messages
 
@@ -47,6 +47,32 @@ class ProviderServiceTests(unittest.TestCase):
         with patch.dict("os.environ", {"ASI_ONE_API_KEY": "test-key", "ASI_ONE_MAX_OUTPUT_TOKENS": "5000"}, clear=True):
             with self.assertRaises(ProviderError):
                 ProviderConfig.from_env()
+
+
+    def test_provider_circuit_breaker_opens_and_allows_single_half_open_probe(self):
+        breaker = ProviderCircuitBreaker(failure_threshold=2, reset_timeout_seconds=30)
+        with patch("asi_core.provider.time.monotonic", return_value=100.0):
+            breaker.record_failure()
+            breaker.record_failure()
+            self.assertEqual(breaker.snapshot()["state"], "open")
+            with self.assertRaises(ProviderError):
+                breaker.before_call()
+        with patch("asi_core.provider.time.monotonic", return_value=131.0):
+            breaker.before_call()
+            self.assertEqual(breaker.snapshot()["state"], "half_open")
+            with self.assertRaises(ProviderError):
+                breaker.before_call()
+            breaker.record_success()
+            self.assertEqual(breaker.snapshot()["state"], "closed")
+
+    def test_provider_circuit_breaker_reopens_after_failed_probe(self):
+        breaker = ProviderCircuitBreaker(failure_threshold=1, reset_timeout_seconds=30)
+        with patch("asi_core.provider.time.monotonic", return_value=10.0):
+            breaker.record_failure()
+        with patch("asi_core.provider.time.monotonic", return_value=41.0):
+            breaker.before_call()
+            breaker.record_failure()
+            self.assertEqual(breaker.snapshot()["state"], "open")
 
 if __name__ == "__main__":
     unittest.main()

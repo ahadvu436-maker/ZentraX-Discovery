@@ -5,7 +5,7 @@ from dataclasses import asdict
 import json
 import os
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from typing import Any, Literal
 
@@ -16,6 +16,7 @@ from asi_core.service import IntelligenceService
 from asi_core.agents.defaults import build_default_registry
 from asi_core.orchestration.workflow import AnalysisWorkflow
 from asi_core.integrations.discovery import analyze_persisted_scan
+from asi_core.governance.response_preview import build_response_preview, ResponsePreviewError
 
 router = APIRouter(prefix="/api/v1/asi", tags=["intelligence"])
 _registry = build_default_registry()
@@ -84,6 +85,41 @@ class ScanAssistantRequest(BaseModel):
         if not value.strip():
             raise ValueError("question must not be blank")
         return value
+
+
+class ResponseActionInput(BaseModel):
+    action: Literal[
+        "collect_evidence",
+        "isolate_compute",
+        "revoke_session",
+        "rotate_credential",
+        "failover_service",
+        "restore_backup",
+    ]
+    target_id: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ResponsePreviewRequest(BaseModel):
+    incident_id: str = Field(min_length=1, max_length=128)
+    actions: list[ResponseActionInput] = Field(min_length=1, max_length=10)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=100)
+
+
+
+class ResponseApprovalCreateRequest(BaseModel):
+    incident_id: str = Field(min_length=1, max_length=128)
+    actions: list[ResponseActionInput] = Field(min_length=1, max_length=10)
+    evidence_refs: list[str] = Field(min_length=1, max_length=100)
+    expires_in_seconds: int = Field(default=900, ge=60, le=3600)
+
+
+class ResponseApprovalDecisionRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+
+
+class IncidentStatusRequest(BaseModel):
+    status: Literal["open", "investigating", "resolved", "false_positive"]
 
 
 def tenant_from_key(
@@ -261,6 +297,228 @@ def ingest_security_telemetry(
     return {"status": "accepted", **result}
 
 
+@router.get("/response/approvals")
+def list_response_approvals(
+    request: Request,
+    status: Literal["pending", "approved", "rejected", "expired"] | None = "pending",
+    limit: int = Query(default=100, ge=1, le=500),
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "response-approval-list", limit=30)
+    try:
+        from backend.app.postgres_response_approval_repository import PostgresResponseApprovalRepository
+        approvals = PostgresResponseApprovalRepository().list_requests(
+            tenant_id=tenant_id, status=status, limit=limit
+        )
+        return {"approvals": approvals, "count": len(approvals)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Response approval storage is unavailable.")
+
+
+@router.post("/response/approvals", status_code=201)
+def create_response_approval(
+    payload: ResponseApprovalCreateRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Create a durable approval request for an exact non-executable preview."""
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    actor = getattr(request.state, "asi_user_id", None)
+    if not actor:
+        raise HTTPException(status_code=403, detail="An authenticated OIDC user identity is required for approval requests.")
+    _enforce_rate_limit(tenant_id, "response-approval-create", limit=10)
+    try:
+        preview = build_response_preview(
+            tenant_id=tenant_id,
+            incident_id=payload.incident_id,
+            requested_by=str(actor),
+            actions=[item.model_dump() for item in payload.actions],
+            evidence_refs=payload.evidence_refs,
+        )
+        from backend.app.postgres_response_approval_repository import PostgresResponseApprovalRepository
+        approval = PostgresResponseApprovalRepository().create_request(
+            tenant_id=tenant_id,
+            incident_id=payload.incident_id,
+            preview=preview,
+            requested_by=str(actor),
+            expires_in_seconds=payload.expires_in_seconds,
+        )
+        return {
+            "preview": preview,
+            "approval": approval,
+            "execution_enabled": False,
+            "production_mutations_enabled": False,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Durable response approval storage is unavailable.")
+
+
+@router.post("/response/approvals/{approval_id}/decision")
+def decide_response_approval(
+    approval_id: str,
+    payload: ResponseApprovalDecisionRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Record an independent human decision; approval does not execute an action."""
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    actor = getattr(request.state, "asi_user_id", None)
+    if not actor:
+        raise HTTPException(status_code=403, detail="An authenticated OIDC user identity is required to decide approvals.")
+    _enforce_rate_limit(tenant_id, "response-approval-decision", limit=10)
+    try:
+        from backend.app.postgres_response_approval_repository import PostgresResponseApprovalRepository
+        approval = PostgresResponseApprovalRepository().decide(
+            tenant_id=tenant_id,
+            approval_id=approval_id,
+            decision=payload.decision,
+            actor_user_id=str(actor),
+        )
+        return {
+            "approval": approval,
+            "execution_enabled": False,
+            "production_mutations_enabled": False,
+        }
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Approval request not found.")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Response approval decision storage is unavailable.")
+
+
+@router.get("/incidents/cases")
+def list_incident_cases(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    status: Literal["open", "investigating", "resolved", "false_positive"] | None = None,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "incident-cases-read", limit=30)
+    try:
+        from backend.app.postgres_incident_repository import PostgresIncidentRepository
+        cases = PostgresIncidentRepository().list_cases(
+            tenant_id=tenant_id, limit=limit, status=status
+        )
+        return {"cases": cases, "count": len(cases)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Incident case storage is unavailable.")
+
+
+@router.patch("/incidents/cases/{case_id}/status")
+def update_incident_case_status(
+    case_id: str,
+    payload: IncidentStatusRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    actor = getattr(request.state, "asi_user_id", None)
+    if not actor:
+        raise HTTPException(status_code=403, detail="An authenticated OIDC user identity is required to change incident case status.")
+    _enforce_rate_limit(tenant_id, "incident-case-update", limit=20)
+    try:
+        from backend.app.postgres_incident_repository import PostgresIncidentRepository
+        case = PostgresIncidentRepository().update_case_status(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            status=payload.status,
+            actor_user_id=str(actor),
+        )
+        return {"case": case}
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Incident case not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Incident case update is unavailable.")
+
+
+@router.post("/incidents/correlate")
+def correlate_recent_incidents(
+    request: Request,
+    lookback_hours: int = Query(default=24, ge=1, le=720),
+    limit: int = Query(default=1000, ge=1, le=5000),
+    scope_id: str | None = Query(default=None, min_length=1, max_length=500),
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Correlate integrity-checked, persisted telemetry for the authenticated tenant."""
+    _authorize_scan_read(request, tenant_id)
+    _enforce_rate_limit(tenant_id, "incident-correlation", limit=10)
+    if not os.getenv("ZENTRAX_POSTGRES_DSN"):
+        raise HTTPException(status_code=503, detail="Incident correlation requires the PostgreSQL runtime.")
+
+    try:
+        from backend.app.postgres_telemetry_store import PostgresTelemetryStore, TelemetryStoreError
+        from asi_core.detection import DetectionEngine
+        from asi_core.analytics.incident_correlation import IncidentCorrelationEngine
+
+        records = PostgresTelemetryStore().list_recent_events(
+            tenant_id=tenant_id,
+            lookback_hours=lookback_hours,
+            limit=limit,
+            scope_id=scope_id,
+        )
+        events = [record["payload"] for record in records]
+        detection = DetectionEngine().analyze({"events": events})
+        severity_by_ref = {
+            ref: finding.severity
+            for finding in detection.findings
+            for ref in finding.evidence_refs
+        }
+        signals = [
+            {
+                "signal_id": f"{record['source']}:{record['event_id']}",
+                "scope_id": record["scope_id"],
+                "category": record["event_type"],
+                "severity": severity_by_ref.get(record["evidence_ref"], "info"),
+                "observed_at": record["observed_at"],
+                "evidence_refs": [record["evidence_ref"]],
+                "source": record["source"],
+                "summary": record["payload"].get("summary") or record["event_type"],
+                "confidence": "medium" if record["evidence_ref"] in severity_by_ref else "unclassified",
+            }
+            for record in records
+        ]
+        report = IncidentCorrelationEngine().correlate(signals)
+        from backend.app.postgres_incident_repository import PostgresIncidentRepository
+        persisted_cases = PostgresIncidentRepository().persist_correlation(
+            tenant_id=tenant_id,
+            report=report,
+            actor_user_id=getattr(request.state, "asi_user_id", None),
+        )
+        return {
+            **report,
+            "persisted_cases": persisted_cases,
+            "telemetry_records_reviewed": len(records),
+            "detection_findings": detection.as_dict()["findings"],
+            "lookback_hours": lookback_hours,
+            "scope_filter": scope_id,
+            "notice": (
+                "Incidents are correlation hypotheses from integrity-checked persisted telemetry. "
+                "They do not establish causality or compromise and require human investigation. "
+                "No containment or infrastructure changes are performed."
+            ),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except Exception as exc:
+        # Do not leak database details or stored tenant evidence in API errors.
+        raise HTTPException(status_code=503, detail="Tenant telemetry retrieval or integrity validation is unavailable.")
+
+
 @router.post("/threat-intel/analyze")
 def analyze_threat_intelligence(
     payload: ThreatIntelAnalysisRequest,
@@ -323,10 +581,16 @@ def chat(
                     "events": scan_analysis["historical_comparison"]["events"][:30],
                     "limitations": scan_analysis["historical_comparison"]["limitations"],
                 },
+                "attack_path_analysis": {
+                    "status": scan_analysis["attack_path_analysis"]["status"],
+                    "paths": scan_analysis["attack_path_analysis"]["paths"][:20],
+                    "limitations": scan_analysis["attack_path_analysis"]["limitations"],
+                },
                 "specialists": [
                     {"agent": item["agent"], "summary": item["summary"], "findings": item["findings"][:20]}
                     for item in scan_analysis["results"]
                 ],
+                "specialist_errors": scan_analysis["specialist_errors"],
                 "limitations": scan_analysis["limitations"],
             }
         if os.getenv("ZENTRAX_ASI_KNOWLEDGE_ENABLED", "").lower() == "true":
@@ -361,6 +625,31 @@ def chat(
         raise HTTPException(status_code=status, detail=message)
 
 
+@router.post("/response/preview")
+def preview_response_plan(
+    payload: ResponsePreviewRequest,
+    request: Request,
+    tenant_id: str = Depends(tenant_from_key),
+) -> dict:
+    """Create a tenant-bound, non-executable defensive response preview.
+
+    This endpoint never isolates resources, revokes sessions, rotates secrets,
+    changes cloud policies, fails over services, or restores backups.
+    """
+    _authorize_permission(request, tenant_id, Permission.ASI_CONFIGURE)
+    _enforce_rate_limit(tenant_id, "response-preview", limit=10)
+    try:
+        return build_response_preview(
+            tenant_id=tenant_id,
+            incident_id=payload.incident_id,
+            requested_by=getattr(request.state, "asi_user_id", None) or "tenant-api-key",
+            actions=[item.model_dump() for item in payload.actions],
+            evidence_refs=payload.evidence_refs,
+        )
+    except ResponsePreviewError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
 @router.post("/analysis")
 def analyze(
     payload: AnalysisRequest,
@@ -376,7 +665,9 @@ def analyze(
         raise HTTPException(status_code=422, detail=str(exc))
     return {
         "status": "analysis_only",
+        "analysis_completeness": "partial" if outcome.errors else "complete",
         "results": [asdict(item) for item in outcome.results],
+        "specialist_errors": [asdict(item) for item in outcome.errors],
         "notice": "Analyses use only supplied evidence. No network scans, exploitation, remediation, or restore actions are performed.",
     }
 
@@ -439,6 +730,12 @@ def analyze_persisted_discovery_scan(
                 "events": analysis["historical_comparison"]["events"][:50],
                 "limitations": analysis["historical_comparison"]["limitations"],
             },
+            "attack_path_analysis": {
+                "status": analysis["attack_path_analysis"]["status"],
+                "paths": analysis["attack_path_analysis"]["paths"][:20],
+                "limitations": analysis["attack_path_analysis"]["limitations"],
+            },
+            "specialist_errors": analysis["specialist_errors"],
             "specialists": [
                 {
                     "agent": item["agent"],
