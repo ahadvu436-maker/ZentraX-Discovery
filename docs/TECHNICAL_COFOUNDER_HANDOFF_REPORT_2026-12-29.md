@@ -219,3 +219,32 @@ The technical co-founder should own the engineering validation and delivery proc
 **Prepared for:** prospective Technical Co-founder / CTO  
 **Prepared by:** ZentraX Discovery founder handover notes  
 **Important:** This report is a repository and historical-work snapshot. The incoming technical co-founder must reproduce tests and validate all live gates before accepting any readiness claim.
+
+## 10. Continuation checkpoint — 2026-12-29 (RDS encryption review)
+
+A follow-up repository review was performed after this handover report was first created.
+
+### Current main finding
+- The main version of risk_analysis/engine.py still checks only metadata["encrypted"] is False.
+- The AWS RDS collector normalizes the provider's StorageEncrypted value as storage_encrypted; therefore RDS encryption evidence can currently be missed by the risk engine.
+- This is a concrete correctness gap in the current main branch, not proof of a live customer exposure.
+
+### PR #93 versus PR #94
+- **PR #93** (fix/rds-encryption-evidence-mismatch, head da34b2759fe7598b607611d0ce4e8183ec1cc791) is the stronger candidate. It recognizes explicit false values in either storage_encrypted or encrypted, preserves the exact evidence key, and adds tests for true, false, unknown, missing evidence, collector-to-engine behavior, and PostgreSQL persistence.
+- **PR #94** (fix/aws-rds-encryption-risk, head 769d4b0f3e2bdf195cf3b235211518bd853b5ee8) addresses the same core defect but its field-selection logic can miss a false storage_encrypted value when an encrypted key exists with a null value. Its regression coverage is narrower than #93.
+- Both PRs modify the same risk-analysis and test files. Do not merge both. Treat #93 as the preferred candidate and #94 as overlapping work to disposition after the candidate is fully validated.
+
+### Verification status at checkpoint
+- Both PRs have no submitted human review and no inline review threads.
+- Their GitHub Actions runs (Tests, Security checks, CodeQL, Staging preflight) are completed with conclusion action_required; no successful job evidence was returned. Amplify preview comments show Ready, but a frontend preview is not backend test evidence.
+- PR #93's description reports local compile/diff checks and smoke assertions, but targeted pytest and PostgreSQL integration were not run because pytest/DSNs were unavailable.
+- PR #94's description likewise reports direct assertions and compile checks, but targeted pytest was not run and CI jobs were not executed.
+
+### Next engineering action
+1. Obtain a reproducible CI run for PR #93, including the targeted risk, AWS collector, and PostgreSQL persistence tests.
+2. Confirm the test matrix covers encrypted=true, encrypted=false, unknown/null, missing, and mixed legacy/canonical evidence keys.
+3. Resolve any failing tests and request independent human review.
+4. Only after the checks and review pass, ask the founder for explicit merge approval. Close or supersede #94 only after confirming no unique changes are lost.
+5. Keep all live cloud scans, deployments and customer operations blocked until written authorization and the existing staging gates are satisfied.
+
+**Decision at this checkpoint:** PR #93 is the preferred validation candidate; no PR was merged, no branch was closed, and no deployment or live scan was performed.
