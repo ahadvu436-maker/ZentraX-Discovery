@@ -85,9 +85,21 @@ def analyze_risks(assets: Iterable[dict[str, Any]], dependency_map: dict[str, An
                     "A security rule permits ingress from the entire IPv4 or IPv6 internet."
                 ),
             })
-        encrypted = metadata.get("encrypted")
-        if encrypted is False:
-            findings.append({"asset_id": asset_id, "severity": "high", "code": "UNENCRYPTED_ASSET", "evidence": {"encrypted": False}, "message": "Collected metadata explicitly indicates encryption is disabled."})
+        encryption_field = next(
+            (
+                field for field in ("storage_encrypted", "encrypted")
+                if metadata.get(field) is False
+            ),
+            None,
+        )
+        if encryption_field is not None:
+            findings.append({
+                "asset_id": asset_id,
+                "severity": "high",
+                "code": "UNENCRYPTED_ASSET",
+                "evidence": {encryption_field: False},
+                "message": "Collected metadata explicitly indicates encryption is disabled.",
+            })
         if metadata.get("status") and str(metadata["status"]).lower() in {"failed", "unhealthy", "error"}:
             findings.append({"asset_id": asset_id, "severity": "medium", "code": "UNHEALTHY_ASSET_STATUS", "evidence": {"status": metadata["status"]}, "message": "Collected asset status indicates a failure or unhealthy state."})
         blast = int(graph.get("blast_radius", {}).get(asset_id, 0) or 0)
