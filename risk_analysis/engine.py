@@ -15,7 +15,7 @@ def _public_ingress_evidence(metadata: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         cidrs: list[str] = []
         for item in permission.get("ip_ranges", permission.get("IpRanges", [])) or []:
-            if isinstance(item, dict) and item.get("cidr") in {"0.0.0.0/0", "0.0.0.0/0"}:
+            if isinstance(item, dict) and item.get("cidr") in {"0.0.0.0/0", "::/0"}:
                 cidrs.append(str(item["cidr"]))
             elif isinstance(item, dict) and item.get("CidrIp") == "0.0.0.0/0":
                 cidrs.append("0.0.0.0/0")
