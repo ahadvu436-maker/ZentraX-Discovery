@@ -458,35 +458,35 @@ def export_report_csv(scan_id: str, tenant_id: str = Depends(tenant), _: None = 
     return Response(content=buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.csv"'})
 
 
-def _pdf_safe_text(value: Any, *, limit: int = 500) -> str:
-    """Bound and XML-escape untrusted values before passing them to ReportLab Paragraph."""
-    text = str(value)
-    if limit < 1:
-        raise ValueError("PDF text limit must be positive")
-    return html.escape(text[:limit], quote=False)
-
-
 @app.get("/api/v1/scans/{scan_id}/report.pdf")
 def export_report_pdf(scan_id: str, tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.REPORT_READ))) -> Response:
-    from backend.app.pdf_text import build_text_pdf
+    from backend.app.reporting.pdf import build_pdf_report
 
     report = get_report(scan_id, tenant_id)
+    scan = report["scan"]
     summary = report["summary"]
-    sections = [
-        ("Scan summary", [
-            f"Scan ID: {scan_id}",
-            f"Assets: {summary['asset_count']} | Dependencies: {summary['dependency_count']} | Findings: {summary['finding_count']}",
-        ]),
-        ("Findings (first 500)", [
-            f"[{finding['severity']}] {finding['title']} | Evidence: {json.dumps(finding['evidence'], sort_keys=True, default=str)}"
-            for finding in report["findings"][:500]
-        ]),
-        ("Limitations", list(report["limitations"][:50]) + [
-            "This report is evidence from a read-only discovery scan, not a security certification or proof of successful recovery."
-        ]),
-    ]
-    pdf = build_text_pdf("ZentraX Discovery Assessment", sections)
-    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'})
+    normalized = {
+        "scan_id": scan_id,
+        "tenant_label": "Tenant-scoped report",
+        "generated_at": report["generated_at"],
+        "scope_summary": json.dumps(scan.get("scope", []), ensure_ascii=True),
+        "collection_status": scan.get("status", "unknown"),
+        "summary": (
+            f"Assets: {summary['asset_count']}; dependencies: "
+            f"{summary['dependency_count']}; findings: {summary['finding_count']}."
+        ),
+        "findings": report["findings"],
+        "limitations": " ".join(report["limitations"]),
+    }
+    try:
+        pdf = build_pdf_report(normalized)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=500, detail="Report rendering failed.") from exc
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="zentrax-discovery-{scan_id}.pdf"'},
+    )
 
 @app.get("/api/v1/audit")
 def get_audit(tenant_id: str = Depends(tenant), _: None = Depends(require_permission(Permission.AUDIT_READ))) -> list[dict]:
