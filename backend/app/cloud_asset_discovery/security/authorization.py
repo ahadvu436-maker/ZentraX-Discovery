@@ -10,6 +10,7 @@ class Permission(str, Enum):
     DISCOVERY_RUN = "discovery:run"
     DISCOVERY_READ = "discovery:read"
     DISCOVERY_CANCEL = "discovery:cancel"
+    PROVIDER_MANAGE = "provider:manage"
 
 
 class AuthorizationService:
