@@ -35,9 +35,14 @@ class SqlJobRepository(JobStore):
                 (job.tenant_id, job.job_id, job.account_id, job.status.value,
                  job.idempotency_key, json.dumps(job.regions), json.dumps(job.resource_types),
                  job.requested_by, to_text(job.created_at)))
-            column = "idempotency_key" if job.idempotency_key else "job_id"
-            row = c.execute(f"SELECT * FROM jobs WHERE tenant_id=? AND {column}=?",
-                            (job.tenant_id, job.idempotency_key or job.job_id)).fetchone()
+            if job.idempotency_key:
+                row = c.execute(
+                    "SELECT * FROM jobs WHERE tenant_id=? AND idempotency_key=?",
+                    (job.tenant_id, job.idempotency_key)).fetchone()
+            else:
+                row = c.execute(
+                    "SELECT * FROM jobs WHERE tenant_id=? AND job_id=?",
+                    (job.tenant_id, job.job_id)).fetchone()
             return _job(row)
 
         return await self._db.transaction(work)
@@ -66,8 +71,7 @@ class SqlJobRepository(JobStore):
             c.execute("UPDATE jobs SET heartbeat_at=? WHERE tenant_id=? AND job_id=?"
                       " AND status='running'",
                       (to_text(datetime.now(timezone.utc)), tenant_id, job_id))
-            row = c.execute("SELECT cancel_requested FROM jobs WHERE tenant_id=? AND job_id=?",
-                            (tenant_id, job_id)).fetchone()
+            row = c.execute("SELECT cancel_requested FROM jobs WHERE tenant_id=? AND job_id=?",\n                            (tenant_id, job_id)).fetchone()
             return bool(row and row[0])
 
         return await self._db.transaction(work)
@@ -78,7 +82,6 @@ class SqlJobRepository(JobStore):
             " AND status='running'", (tenant_id, job_id)).rowcount)
         return changed == 1
 
-    # System-level queries for scheduler/recovery only; never expose through the API.
     async def pending_jobs(self, limit: int = 100) -> tuple[DiscoveryJob, ...]:
         rows = await self._db.transaction(lambda c: c.execute(
             "SELECT * FROM jobs WHERE status='pending' ORDER BY created_at LIMIT ?",
@@ -92,7 +95,6 @@ class SqlJobRepository(JobStore):
         return tuple(_job(r) for r in rows)
 
     async def fail_if_stale(self, job: DiscoveryJob, before: datetime) -> bool:
-        """Atomic with the heartbeat check, so a worker that just reported is left alone."""
         final = job.transition(JobStatus.FAILED, error_count=1)
         changed = await self._db.transaction(lambda c: c.execute(
             "UPDATE jobs SET status='failed', finished_at=?, error_count=1 WHERE tenant_id=?"
