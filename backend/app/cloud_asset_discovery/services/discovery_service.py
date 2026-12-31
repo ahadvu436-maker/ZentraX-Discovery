@@ -28,7 +28,6 @@ class DiscoveryService:
         return job
 
     async def result(self, context: TenantContext, job_id: str):
-        self._engine._authz.require(context, Permission.DISCOVERY_READ)
         await self._engine.get_job(context, job_id)
         result = await self._results.get(context.tenant_id, job_id)
         if result is None:
