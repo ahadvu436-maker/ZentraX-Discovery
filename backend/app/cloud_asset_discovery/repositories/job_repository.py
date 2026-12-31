@@ -71,7 +71,8 @@ class SqlJobRepository(JobStore):
             c.execute("UPDATE jobs SET heartbeat_at=? WHERE tenant_id=? AND job_id=?"
                       " AND status='running'",
                       (to_text(datetime.now(timezone.utc)), tenant_id, job_id))
-            row = c.execute("SELECT cancel_requested FROM jobs WHERE tenant_id=? AND job_id=?",\n                            (tenant_id, job_id)).fetchone()
+            row = c.execute("SELECT cancel_requested FROM jobs WHERE tenant_id=? AND job_id=?",
+                            (tenant_id, job_id)).fetchone()
             return bool(row and row[0])
 
         return await self._db.transaction(work)
