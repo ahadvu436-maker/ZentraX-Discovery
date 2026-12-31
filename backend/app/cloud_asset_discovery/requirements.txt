@@ -1,1 +1,7 @@
 pydantic>=2.6,<3
+boto3>=1.35
+azure-identity>=1.17
+google-auth>=2.30
+requests>=2.31
+fastapi>=0.115
+uvicorn>=0.30
