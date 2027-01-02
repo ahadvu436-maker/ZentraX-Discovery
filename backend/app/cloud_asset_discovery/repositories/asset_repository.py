@@ -72,16 +72,17 @@ class SqlAssetRepository(AssetRegistry):
                      account_id: str | None = None) -> Page[Asset]:
         if not 1 <= limit <= 1000:
             raise InvalidRequestError("limit must be between 1 and 1000")
-        clauses, params = ["tenant_id=?"], [tenant_id]
-        for clause, value in (("asset_id>?", cursor),
-                              ("provider=?", provider.value if provider else None),
-                              ("resource_type=?", resource_type), ("account_id=?", account_id)):
-            if value is not None:
-                clauses.append(clause)
-                params.append(value)
-        sql = f"SELECT * FROM assets WHERE {' AND '.join(clauses)} ORDER BY asset_id LIMIT ?"
+        sql = ("SELECT * FROM assets WHERE tenant_id=? "
+               "AND (? IS NULL OR asset_id>?) "
+               "AND (? IS NULL OR provider=?) "
+               "AND (? IS NULL OR resource_type=?) "
+               "AND (? IS NULL OR account_id=?) "
+               "ORDER BY asset_id LIMIT ?")
+        params = (tenant_id, cursor, cursor,
+                  provider.value if provider else None, provider.value if provider else None,
+                  resource_type, resource_type, account_id, account_id, limit + 1)
         rows = await self._db.transaction(
-            lambda c: c.execute(sql, (*params, limit + 1)).fetchall())
+            lambda c: c.execute(sql, params).fetchall())
         found = tuple(_asset(r) for r in rows[:limit])
         return Page(found, found[-1].asset_id if len(rows) > limit else None)
 
